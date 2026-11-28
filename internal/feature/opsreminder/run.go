@@ -20,6 +20,9 @@ func runWithAPI(ctx context.Context, cfg Config, api *apiClient) (Result, error)
 	if cfg.Mode == "daily" || cfg.Mode == "notion-sync" {
 		return runDailyPipeline(ctx, cfg, api)
 	}
+	if cfg.Profile == wafficeProfile {
+		return Result{}, fmt.Errorf("waffice profile supports daily and notion-sync modes")
+	}
 	result := Result{DryRun: cfg.DryRun}
 	notion := notionCollector{api: api, token: cfg.NotionToken, meetingID: cfg.MeetingDataSourceID, now: cfg.Now}
 	if cfg.Mode == "meeting-followup" {
