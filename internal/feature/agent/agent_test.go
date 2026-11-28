@@ -307,3 +307,34 @@ func TestSplitMessagePreservesUnicode(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptIncludesInvocationLocation(t *testing.T) {
+	h, d, e := testHandler(t)
+	d.channels = map[string]*discordgo.Channel{
+		"general":  {ID: "general", Name: "general", Type: discordgo.ChannelTypeGuildText, GuildID: "guild"},
+		"parent":   {ID: "parent", Name: "dev", Type: discordgo.ChannelTypeGuildText, GuildID: "guild"},
+		"existing": {ID: "existing", Name: "배포 논의", Type: discordgo.ChannelTypeGuildPublicThread, ParentID: "parent", GuildID: "guild"},
+	}
+	h.handle(d, "bot", event("1", "general", "guild", "<@bot> look", true))
+	h.handle(d, "bot", event("2", "existing", "guild", "<@bot> check", true))
+	h.handle(d, "bot", event("3", "existing", "guild", "<@bot> again", true))
+	h.handle(d, "bot", event("4", "dm", "", "<@bot> hi", true))
+	want := map[string]Location{
+		"1": {Kind: "thread", Channel: "general", Thread: "조사 · look"},
+		"2": {Kind: "thread", Channel: "dev", Thread: "배포 논의"},
+		"3": {Kind: "thread", Channel: "dev", Thread: "배포 논의"},
+		"4": {Kind: "dm"},
+	}
+	for _, r := range h.state.Requests {
+		if r.Location != want[r.ID] {
+			t.Fatalf("request %s location = %#v", r.ID, r.Location)
+		}
+	}
+	runWorker(t, h)
+	awaitStatus(t, h, "4", "completed")
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.texts) == 0 || !strings.Contains(e.texts[0], `현재 요청의 Discord 위치: {"kind":"thread","channel":"general","thread":"조사 · look"}`) {
+		t.Fatalf("prompt missing location: %q", e.texts)
+	}
+}

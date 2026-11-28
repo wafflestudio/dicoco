@@ -139,3 +139,54 @@ func TestLiveModelSelection(t *testing.T) {
 	}
 	t.Logf("actual API: %d free models; session model selection verified without inference", len(models))
 }
+
+func TestConfiguredPaidDefaultAndRouters(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		if calls == 1 {
+			// OpenCode answers with an empty catalog right after startup.
+			w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		w.Write([]byte(`{"data":[
+ {"id":"anthropic/claude-haiku-5.5","providerID":"openrouter","name":"Haiku","enabled":true,"status":"active","capabilities":{"tools":true},"cost":[{"input":0.1,"output":0.5}]},
+ {"id":"anthropic/claude-opus-5.5","providerID":"openrouter","name":"Opus","enabled":true,"status":"active","capabilities":{"tools":true},"cost":[{"input":4,"output":20}]},
+ {"id":"openrouter/auto","providerID":"openrouter","name":"Auto","enabled":true,"status":"active","capabilities":{"tools":true},"cost":[{"input":0,"output":0}]},
+ {"id":"openrouter/free","providerID":"openrouter","name":"Free Router","enabled":true,"status":"active","capabilities":{"tools":true},"cost":[{"input":0,"output":0}]},
+ {"id":"gemma:free","providerID":"openrouter","name":"Gemma","enabled":true,"status":"active","capabilities":{"tools":true},"cost":[{"input":0,"output":0}]}
+]}`))
+	}))
+	defer srv.Close()
+	c, _ := New(srv.URL, "", "/workspace")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.SelectModel(ctx, "openrouter/anthropic/claude-haiku-5.5"); !errors.Is(err, ErrModelUnavailable) {
+		t.Fatalf("paid model selectable before it is configured: %v", err)
+	}
+	calls = 0
+	m, err := c.SetDefaultModel(ctx, "openrouter/anthropic/claude-haiku-5.5")
+	if err != nil || m.String() != "openrouter/anthropic/claude-haiku-5.5" || calls < 2 {
+		t.Fatalf("configured default: %v %v after %d calls", m, err, calls)
+	}
+	if current, _ := c.CurrentModel(ctx); current != "openrouter/anthropic/claude-haiku-5.5" {
+		t.Fatalf("current model: %s", current)
+	}
+	models, err := c.Models(ctx)
+	var ids []string
+	for _, m := range models {
+		ids = append(ids, m.String())
+	}
+	if err != nil || strings.Join(ids, ",") != "openrouter/anthropic/claude-haiku-5.5,openrouter/gemma:free,openrouter/openrouter/free" {
+		t.Fatalf("selectable models: %v %v", ids, err)
+	}
+	for _, blocked := range []string{"openrouter/anthropic/claude-opus-5.5", "openrouter/openrouter/auto"} {
+		if _, err := c.SelectModel(ctx, blocked); !errors.Is(err, ErrModelUnavailable) {
+			t.Fatalf("%s selectable: %v", blocked, err)
+		}
+		if _, err := c.SetDefaultModel(ctx, blocked); blocked == "openrouter/openrouter/auto" && !errors.Is(err, ErrModelUnavailable) {
+			t.Fatalf("router accepted as default: %v", err)
+		}
+	}
+}

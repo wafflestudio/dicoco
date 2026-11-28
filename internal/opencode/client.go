@@ -24,6 +24,7 @@ type Client struct {
 	http                     *http.Client
 	modelMu                  sync.RWMutex
 	selectedModel            Model
+	defaultModel             Model
 }
 
 func New(baseURL, password, directory string) (*Client, error) {

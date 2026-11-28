@@ -17,7 +17,7 @@ type modelEngine interface {
 	CurrentModel(context.Context) (string, error)
 }
 
-const modelUsage = "DM에서 사용해 주세요.\n`모델 목록` — 사용 가능한 무료 모델\n`모델 현재` — 봇 전체 모델 확인\n`모델 변경 big-pickle` — 봇 전체 모델 변경"
+const modelUsage = "DM에서 사용해 주세요.\n`모델 목록` — 선택 가능한 모델(무료 모델과 기본 모델)\n`모델 현재` — 봇 전체 모델 확인\n`모델 변경 big-pickle` — 봇 전체 모델 변경"
 
 func modelCommand(text string) (string, string) {
 	text = strings.TrimSpace(text)
@@ -82,9 +82,9 @@ func (h *Handler) handleModelCommand(s discordAPI, botID string, m *discordgo.Me
 			lines = append(lines, "• `"+model.String()+"` — "+model.Name)
 		}
 		if len(lines) == 0 {
-			reply = "현재 선택 가능한 무료 모델이 없어요."
+			reply = "현재 선택 가능한 모델이 없어요."
 		} else {
-			reply = "사용 가능한 무료 모델:\n" + strings.Join(lines, "\n") + "\n\n`모델 변경 모델ID`로 봇 전체에 적용할 수 있어요."
+			reply = "선택 가능한 모델(무료 모델과 운영자가 지정한 기본 모델):\n" + strings.Join(lines, "\n") + "\n\n`모델 변경 모델ID`로 봇 전체에 적용할 수 있어요."
 		}
 	case "select":
 		var model opencode.Model
@@ -95,7 +95,7 @@ func (h *Handler) handleModelCommand(s discordAPI, botID string, m *discordgo.Me
 		}
 	}
 	if errors.Is(err, opencode.ErrModelUnavailable) {
-		reply = "선택 가능한 무료 모델을 찾지 못했어요. `모델 목록`에 나온 전체 ID로 지정해 주세요."
+		reply = "선택 가능한 모델을 찾지 못했어요. `모델 목록`에 나온 전체 ID로 지정해 주세요."
 	} else if err != nil {
 		log.Printf("[agent] model command %s failed: %v", command, err)
 		reply = "모델 설정 중 오류가 발생했어요. 봇 로그를 확인해 주세요."

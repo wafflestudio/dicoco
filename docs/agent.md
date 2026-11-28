@@ -1,8 +1,8 @@
 # OpenCode 에이전트 운영 안내
 
-현재 에이전트는 비활성화되어 있다. 구현은 보관하지만 기본 이미지에는 OpenCode와 GitHub CLI를 설치하지 않고, 봇도 에이전트를 시작하지 않는다. 기존 `AGENT_ENABLED=true` 또는 `AGENT_ONLY=true` 설정이 있다면 제거한다.
+배포 워크플로는 `AGENT_VARIANT=enabled`로 OpenCode와 GitHub CLI를 포함한 이미지를 만든다. 봇은 실행 환경에 `AGENT_ENABLED=true`가 있을 때만 에이전트를 시작한다. 로컬 이미지는 `docker build --build-arg AGENT_VARIANT=enabled .`로 만든다.
 
-다시 사용할 때는 배포 워크플로의 `AGENT_VARIANT`를 `enabled`로 바꾸고 실행 환경에 `AGENT_ENABLED=true`를 명시한다. 로컬 이미지는 `docker build --build-arg AGENT_VARIANT=enabled .`로 만든다. 아래는 재활성화 후 사용하는 안내다.
+기본 모델은 OpenRouter의 `deepseek/deepseek-v4.1-flash-1017`(유료)다. 전체 ID는 OpenCode 제공자 ID `openrouter`와 OpenRouter 모델 ID `deepseek/deepseek-v4.1-flash-1017`을 이어 붙인 `openrouter/deepseek/deepseek-v4.1-flash-1017`이다. 에이전트 전용 OpenRouter 키를 사용하며, ops reminder의 `openrouter_key`와는 별개다.
 
 ## 실행 구조와 사용법
 
@@ -10,7 +10,7 @@
 컨테이너 1개 (메모리 제한은 아래 프로세스들의 합계)
   Go Discord 봇
     └─ opencode serve --hostname 127.0.0.1 --port 0
-         └─ OpenCode 2의 기본 모델로 조사
+         └─ OPENCODE_MODEL(기본 openrouter/deepseek/deepseek-v4.1-flash-1017)로 조사
 ```
 
 봇이 OpenCode를 자식 프로세스로 시작하고, 생성된 로컬 주소와 인증 비밀번호를 메모리에서 받아 HTTP로 호출한다.
@@ -52,7 +52,7 @@ DM을 보낼 수 있는 사용자도 준비된 저장소를 조사할 수 있다
 모델 변경 opencode/deepseek-v4.1-flash-free
 ```
 
-`모델 목록`은 현재 OpenCode에서 활성화된 모델 중 도구 호출이 가능하고 입력·출력·캐시 가격이 모두 무료인 모델만 표시한다. ID를 추측하지 말고 목록에 표시된 ID로 선택한다. `/models`, `/model`, `/model 모델ID`도 지원한다.
+`모델 목록`은 현재 OpenCode에서 활성화된 모델 중 도구 호출이 가능한 모델 가운데, 입력·출력·캐시 가격이 모두 무료인 모델과 `OPENCODE_MODEL`로 지정한 기본 모델만 표시한다. 기본 모델 외의 유료 모델은 DM에서 선택할 수 없다. OpenRouter의 라우터 모델(`openrouter/auto` 등)은 표시 가격이 0이어도 실제로는 라우팅된 모델 요금이 청구될 수 있어 제외한다. `openrouter/free`만 허용한다. ID를 추측하지 말고 목록에 표시된 ID로 선택한다. `/models`, `/model`, `/model 모델ID`도 지원한다.
 
 선택은 봇 전체에 적용한다. 진행 중인 요청은 기존 모델로 마치고, 다음에 처리하는 요청부터 기존 스레드·DM과 새 대화 모두 선택한 모델을 사용한다. 대화 내용은 유지한다. 모델 명령은 Go에서 직접 처리하므로 현재 모델이 한도에 걸려 있어도 사용할 수 있다. 서버 채널·스레드에서는 변경할 수 없다.
 
@@ -73,7 +73,8 @@ DM을 보낼 수 있는 사용자도 준비된 저장소를 조사할 수 있다
 | `AGENT_ONLY` | `false` | `true`면 에이전트만 등록한다. 로컬 테스트 시 기존 Notion·게임 등의 설정 없이 DM부터 실행하는 용도. |
 | `OPENCODE_DIRECTORY` | 로컬 현재 디렉터리, 이미지 `/workspace/dicoco` | **OpenCode가 실행되는 환경 기준** 조사 대상 디렉터리. 로컬에서는 절대 경로로 변환한다. 외부 서버를 사용할 때도 그 서버의 절대 경로를 넣는다. |
 | `OPENCODE_BINARY` | `opencode` | 봇이 실행할 OpenCode 2 실행 파일 경로. 이미지에는 빌드 시점의 공식 최신 v2가 설치된다. |
-| `OPENCODE_MODEL` | 로컬 없음, 이미지 `opencode/glm-5.3-flash-free` | 봇 시작 시 선택할 무료 모델의 전체 ID (`제공자ID/모델ID`). 비우면 OpenCode 기본값을 사용한다. 사용 가능한 무료·도구 호출 모델이 아니면 시작을 실패 처리한다. DM 모델 변경은 다음 재시작까지 이 값을 덮어쓴다. |
+| `OPENCODE_MODEL` | 로컬 없음, 이미지 `openrouter/deepseek/deepseek-v4.1-flash-1017` | 봇 시작 시 선택할 모델의 전체 ID (`제공자ID/모델ID`). 유료 모델도 지정할 수 있다. OpenCode는 시작 직후 잠시 모델 목록이 비어 있으므로 최대 30초까지 기다린다. 도구 호출이 가능한 활성 모델이 아니면 시작을 실패 처리한다. 비우면 OpenCode 기본값을 사용한다. DM 모델 변경은 다음 재시작까지 이 값을 덮어쓴다. |
+| `OPENROUTER_API_KEY_FILE` | `/var/run/secrets/discord-bot/agent_openrouter_key` | 에이전트 전용 OpenRouter 키 파일. 봇이 읽어 로컬 OpenCode에 `OPENROUTER_API_KEY`로 전달한다. 기본 경로에 파일이 없으면 키 없이 시작하고, 직접 지정한 경로가 없거나 파일이 비어 있으면 시작을 실패 처리한다. `OPENCODE_URL`(외부 서버)과는 함께 쓸 수 없다. |
 | `OPENCODE_URL` | 없음 | 비우면 봇이 로컬 OpenCode를 시작한다. 이미 띄운 서버를 쓰려는 경우에만 URL을 지정한다. 이 경우 서버 시작·종료는 외부에서 관리한다. |
 | `OPENCODE_PASSWORD_FILE` | 없음 | 외부 서버의 비밀번호 파일. `OPENCODE_URL`과 함께 사용하며 Basic 인증의 사용자 이름은 `opencode`다. 봇이 시작하는 로컬 서버는 비밀번호를 자동으로 받으므로 설정하지 않는다. |
 | `GITHUB_APP_ID_FILE` | `/var/run/secrets/discord-bot/github_app_id` | 기존 OCI Vault/ExternalSecret에서 마운트하는 GitHub App ID 파일. 현재 App ID 값은 `5490993`. |
@@ -86,9 +87,10 @@ DM을 보낼 수 있는 사용자도 준비된 저장소를 조사할 수 있다
 `AGENT_ONLY=false`이면 기존 Notion 등 기능의 Secret 파일도 기존과 같이 필요하다.
 예전의 단순 멘션 ping과 DM 수신 확인 기능은 소스만 참고용으로 남기고 앱에 등록하지 않는다.
 
-모델 이름이나 모델 API 키는 봇의 필수 설정이 아니다. `OPENCODE_MODEL`을 비워두면 **OpenCode가 선택하는 기본 모델**을 사용한다. 시작 모델을 고정하려면 봇 실행 환경에 `OPENCODE_MODEL=제공자ID/모델ID`를 설정한다. ID는 DM의 `모델 목록`에서 확인한다. 배포에서도 유지하려면 배포 환경변수에 설정한다.
+이미지 기본값은 OpenRouter DeepSeek V4.1 Flash 1017이므로 배포에는 에이전트 키가 필요하다. 기존 OCI Vault의 `discord-bot` JSON 시크릿에 `agent_openrouter_key` 필드를 추가하면, ExternalSecret이 JSON 전체를 동기화하고 Deployment가 시크릿 전체를 마운트하므로 `/var/run/secrets/discord-bot/agent_openrouter_key` 파일이 생긴다. Kubernetes 매니페스트의 Secret 설정은 바꿀 필요가 없다. 키가 없으면 OpenRouter 모델이 목록에 나타나지 않아 시작 모델 선택이 실패한다. OpenRouter 키에는 사용 한도(credit limit)를 걸어 두는 것을 권장한다.
+다른 시작 모델을 쓰려면 봇 실행 환경에 `OPENCODE_MODEL=제공자ID/모델ID`를 설정한다. 비워두면 **OpenCode가 선택하는 기본 모델**을 사용한다.
 로컬 OpenCode와 배포 컨테이너는 설정·데이터 디렉터리가 별개다. 로컬에서 바꾼 모델·로그인·설정이 배포 서버로 자동 복사되지는 않는다.
-기본 모델의 무료 제공·호출 제한은 OpenCode 제공자 정책을 따른다. 봇에 유료 모델 자동 전환이나 자동 충전 기능은 없다.
+무료 모델의 호출 제한은 각 제공자 정책을 따른다. OpenRouter `:free` 모델은 계정 전체 기준 분당 20회, 하루 50회(누적 충전 10크레딧 이상이면 1000회)로 제한된다. 봇에 모델 자동 전환이나 자동 충전 기능은 없다.
 
 ## Discord 권한
 
@@ -135,10 +137,10 @@ Go API 연동은 OpenCode 2.1.4에서 실측 검증했고, 최신 버전의 API 
 
 기존 배포에 필요한 변경:
 
-1. 재활성화하려면 이미지 빌드에 `AGENT_VARIANT=enabled`, 실행 환경에 `AGENT_ENABLED=true`를 설정한다. 기존 기능도 사용할 경우 `AGENT_ONLY`는 설정하지 않는다. 에이전트의 채널 제한은 없으며 별도 채널 환경변수나 Secret이 필요 없다.
+1. 이미지 빌드는 `AGENT_VARIANT=enabled`이다. 실행 환경에 `AGENT_ENABLED=true`를 설정하고, Vault에 `agent_openrouter_key`를 추가한다. 기존 기능도 사용할 경우 `AGENT_ONLY`는 설정하지 않는다. 에이전트의 채널 제한은 없으며 별도 채널 환경변수나 Secret이 필요 없다.
 2. 기존 Discord 토큰 Secret 마운트를 유지한다.
 3. **PVC는 만들지 않는다.** `/data`는 OpenCode가 실행 중 DB·캐시를 쓰는 컨테이너 내부 경로이며, 컨테이너 교체 때 사라져도 된다. 기본 이미지 설정대로라면 별도 마운트가 필요 없다. 배포에서 `readOnlyRootFilesystem: true`를 강제한다면 `/data`를 UID 10001이 쓸 수 있는 `emptyDir`로 제공한다.
-4. 컨테이너 메모리 제한을 현재 정한 `1Gi`로 둔다. 동시 분석은 한 건이지만 1Gi 안에서 항상 완료된다는 보장은 없으므로 경고와 OOMKilled 여부를 확인한다.
+4. 컨테이너 메모리 제한은 현재 `512Mi`이고 CPU 제한은 두지 않는다. 동시 분석은 한 건이지만 512Mi 안에서 항상 완료된다는 보장은 없으므로 450MiB 경고와 OOMKilled 여부를 확인하고, 자주 발생하면 제한을 올린다.
 5. **replicas는 1개**로 유지한다. 인메모리 큐·세션 연결은 봇 인스턴스끼리 공유하지 않는다. 롤링 업데이트 시에도 같은 토큰의 두 인스턴스가 동시에 요청을 받지 않도록 `Recreate` 또는 이에 준하는 전략을 쓴다.
 6. OpenCode 로컬 포트를 Service나 Ingress로 노출할 필요는 없다. Discord와 모델 제공자·웹 자료를 향한 아웃바운드 연결은 필요하다.
 
@@ -155,7 +157,7 @@ spec:
         - name: bot # 실제 기존 컨테이너 이름에 맞춤
           resources:
             limits:
-              memory: 1Gi
+              memory: 512Mi
           # 기존 토큰·다른 Secret 마운트는 유지. PVC는 추가하지 않음.
 ```
 
@@ -237,14 +239,14 @@ Linux 컨테이너에서 **10초마다**, cgroup v2의 `memory.current` 또는 v
 [memory] container_memory=354.2MiB source=cgroup_v2
 ```
 
-**800MiB 이상이면 매 측정마다(10초 간격)** 다음 형태의 경고 로그를 남긴다.
+**450MiB 이상이면 매 측정마다(10초 간격)** 다음 형태의 경고 로그를 남긴다.
 
 ```text
-[memory] HIGH container_memory=824.6MiB threshold=800MiB source=cgroup_v2
+[memory] HIGH container_memory=461.3MiB threshold=450MiB source=cgroup_v2
 ```
 
 여기에는 Go·OpenCode·자식 프로세스와 cgroup이 계산하는 파일 페이지 캐시가 포함된다. Go 힙 사용량만의 값이 아니다.
-800MiB는 838,860,800바이트이고, 1Gi 제한의 약 78%다.
+450MiB는 471,859,200바이트이고, 512Mi 제한의 약 88%다.
 이 기능은 경고만 남기며 자동 중단·재시작·메모리 회수는 하지 않는다.
 macOS 로컬 실행이나 cgroup 카운터가 없는 환경에서는 사용 불가 로그를 한 번 남기고 감시를 종료한다.
 

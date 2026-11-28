@@ -32,17 +32,27 @@ type Conversation struct {
 	GuildID          string `json:"guild_id"`
 	SessionID        string `json:"session_id"`
 	ContextMessageID string
+	Location         Location `json:"location"`
+}
+
+// Location names where the agent was invoked. Names are a snapshot from the
+// first request in a conversation; a later rename does not update them.
+type Location struct {
+	Kind    string `json:"kind"`
+	Channel string `json:"channel,omitempty"`
+	Thread  string `json:"thread,omitempty"`
 }
 
 type Request struct {
-	ID         string `json:"id"`
-	ThreadID   string `json:"thread_id"`
-	AuthorID   string `json:"author_id"`
-	AuthorName string `json:"author_name"`
-	Text       string `json:"text"`
-	Context    string `json:"context"`
-	Reset      bool   `json:"reset,omitempty"`
-	Status     string `json:"status"`
+	ID         string   `json:"id"`
+	ThreadID   string   `json:"thread_id"`
+	AuthorID   string   `json:"author_id"`
+	AuthorName string   `json:"author_name"`
+	Text       string   `json:"text"`
+	Context    string   `json:"context"`
+	Location   Location `json:"location"`
+	Reset      bool     `json:"reset,omitempty"`
+	Status     string   `json:"status"`
 }
 
 type state struct {
@@ -89,6 +99,7 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 	isDM := m.GuildID == ""
 	isThread := followup && !isDM
 	var parentID string
+	location := Location{Kind: "dm"}
 	mentioned := false
 	for _, user := range m.Mentions {
 		if user != nil && user.ID == botID {
@@ -110,16 +121,28 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 	} else if !isDM {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		channel, err := s.Channel(m.ChannelID, discordgo.WithContext(ctx))
-		cancel()
 		if err != nil {
+			cancel()
 			log.Printf("[agent] inspect channel for request %s: %v", m.ID, err)
 			return
 		}
 		if channel.GuildID != m.GuildID {
+			cancel()
 			return
 		}
 		isThread = channel.IsThread()
 		parentID = channel.ParentID
+		location = Location{Kind: "channel", Channel: channel.Name}
+		if isThread {
+			location = Location{Kind: "thread", Thread: channel.Name}
+			parent, err := s.Channel(parentID, discordgo.WithContext(ctx))
+			if err != nil {
+				log.Printf("[agent] inspect parent channel for request %s: %v", m.ID, err)
+			} else if parent != nil {
+				location.Channel = parent.Name
+			}
+		}
+		cancel()
 	}
 	for _, r := range h.state.Requests {
 		if r.ID == m.ID {
@@ -196,13 +219,18 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 			return
 		}
 		threadID = thread.ID
+		location.Kind = "thread"
+		location.Thread = thread.Name
+		if location.Thread == "" {
+			location.Thread = threadName(text)
+		}
 	}
 	if !followup {
-		conversation = Conversation{GuildID: m.GuildID}
+		conversation = Conversation{GuildID: m.GuildID, Location: location}
 	}
 	conversation.ContextMessageID = m.ID
 	h.state.Threads[threadID] = conversation
-	h.state.Requests = append(h.state.Requests, Request{ID: m.ID, ThreadID: threadID, AuthorID: m.Author.ID, AuthorName: m.Author.Username, Text: text, Context: priorContext, Reset: text == "/new", Status: "queued"})
+	h.state.Requests = append(h.state.Requests, Request{ID: m.ID, ThreadID: threadID, AuthorID: m.Author.ID, AuthorName: m.Author.Username, Text: text, Context: priorContext, Location: conversation.Location, Reset: text == "/new", Status: "queued"})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := s.MessageReactionAdd(m.ChannelID, m.ID, "✅", discordgo.WithContext(ctx)); err != nil {
 		log.Printf("[agent] acknowledge request %s: %v", m.ID, err)
@@ -289,7 +317,8 @@ func (h *Handler) process(ctx context.Context, s discordAPI, r Request) bool {
 	var answer string
 	if err == nil {
 		author, _ := json.Marshal(map[string]string{"id": r.AuthorID, "name": r.AuthorName})
-		answer, err = h.engine.Ask(workCtx, sessionID, r.ID, r.Context+"현재 요청의 Discord 작성자: "+string(author)+"\n\n"+r.Text)
+		location, _ := json.Marshal(r.Location)
+		answer, err = h.engine.Ask(workCtx, sessionID, r.ID, r.Context+"현재 요청의 Discord 위치: "+string(location)+"\n현재 요청의 Discord 작성자: "+string(author)+"\n\n"+r.Text)
 	}
 	stopTyping()
 	if err != nil {
