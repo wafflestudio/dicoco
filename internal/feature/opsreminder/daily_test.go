@@ -3,6 +3,7 @@ package opsreminder
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -26,10 +27,11 @@ func TestMeetingPairUsesDateRatherThanCreatedTime(t *testing.T) {
 	}
 }
 
-func TestDailyPipelineWritesOnceAndRemindsOnlyOpenTask(t *testing.T) {
+func TestDailyPipelineRecoversHeadingAndContinuesAfterInvalidCandidate(t *testing.T) {
 	now := time.Date(2026, 11, 19, 10, 0, 0, 0, time.FixedZone("KST", 9*3600))
 	sourceID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 	sourceBlockID := "cccccccc-cccc-cccc-cccc-cccccccccccc"
+	invalidCandidateID := "33333333-3333-3333-3333-333333333333"
 	targetID := "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 	conclusionID := "dddddddd-dddd-dddd-dddd-dddddddddddd"
 	headingID := "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
@@ -42,6 +44,8 @@ func TestDailyPipelineWritesOnceAndRemindsOnlyOpenTask(t *testing.T) {
 	posts := 0
 	checks := 0
 	writes := 0
+	invalidVerifications := 0
+	validVerifications := 0
 	api := newAPIClient()
 	api.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		path := req.URL.Path
@@ -61,11 +65,11 @@ func TestDailyPipelineWritesOnceAndRemindsOnlyOpenTask(t *testing.T) {
 			}
 			writes++
 			headingExists = true
-			return response(`{"results":[{"id":"` + headingID + `","type":"heading_2"}]}`), nil
+			return response(`{"results":[]}`), nil
 		case path == "/v1/blocks/"+sourceID+"/children":
 			return response(`{"results":[{"id":"22222222-2222-2222-2222-222222222222","type":"heading_2","has_children":true,"heading_2":{"rich_text":[{"plain_text":"안건"}]}}],"has_more":false}`), nil
 		case path == "/v1/blocks/22222222-2222-2222-2222-222222222222/children":
-			return response(`{"results":[{"id":"` + sourceBlockID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"공지 작성 @담당자","mention":{"type":"user","user":{"name":"담당자"}}}],"checked":false}}],"has_more":false}`), nil
+			return response(`{"results":[{"id":"` + sourceBlockID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"공지 작성 @담당자","mention":{"type":"user","user":{"name":"담당자"}}}],"checked":false}},{"id":"` + invalidCandidateID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"다른 작업"}],"checked":false}}],"has_more":false}`), nil
 		case path == "/v1/blocks/"+headingID+"/children" && req.Method == "GET":
 			if !taskExists {
 				return response(`{"results":[],"has_more":false}`), nil
@@ -115,11 +119,24 @@ func TestDailyPipelineWritesOnceAndRemindsOnlyOpenTask(t *testing.T) {
 			if strings.Contains(string(body), "daily-status") {
 				t.Fatal("mode name leaked into API request")
 			}
-			if strings.Contains(string(body), "독립 검증자") {
-				certainty = `"certainty":"confirmed",`
+			if strings.Contains(string(body), invalidCandidateID) {
+				id = invalidCandidateID
 			}
 			if strings.Contains(string(body), "완료 판정기") || strings.Contains(string(body), "완료 상태의 독립 검증자") {
 				id = taskID
+			}
+			if strings.Contains(string(body), "독립 검증자") {
+				certainty = `"certainty":"confirmed",`
+				switch id {
+				case invalidCandidateID:
+					invalidVerifications++
+					certainty = `"certainty":"maybe",`
+				case sourceBlockID:
+					validVerifications++
+					if validVerifications == 1 {
+						id = "wrong-candidate-id"
+					}
+				}
 			}
 			inner := `{"candidate_id":"` + id + `","task_title":"공지 작성",` + certainty + `"status":"` + status + `","due_date":null,"assignee_keys":["담당자"],"reason":"미완료","evidence_refs":["` + id + `"]}`
 			outer, _ := json.Marshal(map[string]any{"status": "completed", "output": []any{map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": inner}}}}})
@@ -134,15 +151,72 @@ func TestDailyPipelineWritesOnceAndRemindsOnlyOpenTask(t *testing.T) {
 	})
 	cfg := Config{NotionToken: "notion", DiscordToken: "discord", OpenRouterKey: "openrouter", OpenRouterModel: "test", MeetingDataSourceID: "meetings", SourceChannelID: "222222222222222222", ReminderChannelID: "333333333333333333", UserMap: map[string]string{"담당자": "777777777777777777"}, Now: now, Mode: "daily"}
 	first, err := runWithAPI(context.Background(), cfg, api)
-	if err != nil || first.CreatedTasks != 1 || first.Sent != 1 || posts != 1 || writes != 2 || checks != 0 {
-		t.Fatalf("first=%+v err=%v posts=%d writes=%d checks=%d", first, err, posts, writes, checks)
+	var partial *StageError
+	if !errors.As(err, &partial) || partial.Stage != "partial_completion" || first.ModelFailures != 1 {
+		t.Fatalf("expected one deferred candidate: result=%+v err=%v", first, err)
+	}
+	if first.CreatedTasks != 1 || first.Sent != 1 || posts != 1 || writes != 2 || checks != 0 || validVerifications != 2 || invalidVerifications != 2 {
+		t.Fatalf("first=%+v posts=%d writes=%d checks=%d verifications=%d/%d", first, posts, writes, checks, validVerifications, invalidVerifications)
 	}
 	if !strings.Contains(posted, "기한: 다음 회의 전 (2026-11-20)") || !strings.Contains(posted, "<@777777777777777777>") || strings.Contains(posted, "근거:") {
 		t.Fatalf("wrong reminder %q", posted)
 	}
 	second, err := runWithAPI(context.Background(), cfg, api)
-	if err != nil || second.CreatedTasks != 0 || second.AlreadySent != 1 || posts != 1 || writes != 2 {
+	if !errors.As(err, &partial) || partial.Stage != "partial_completion" || second.ModelFailures != 1 || second.CreatedTasks != 0 || second.AlreadySent != 1 || posts != 1 || writes != 2 || invalidVerifications != 4 {
 		t.Fatalf("second=%+v err=%v posts=%d writes=%d", second, err, posts, writes)
+	}
+}
+
+func TestSyncCarriesEditedTODOWithoutNewAgendaCandidates(t *testing.T) {
+	const sourceID = "previous-meeting"
+	const targetID = "upcoming-meeting"
+	const blockID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+	const sourceURL = "https://notion.so/earlier#cccccccccccccccccccccccccccccccc"
+	const updatedTitle = "수정한 작업 제목"
+	const updatedDue = "2026-11-27"
+
+	api := newAPIClient()
+	api.http.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch req.Method + " " + req.URL.Path {
+		case "GET /v1/blocks/" + targetID + "/children":
+			return response(`{"results":[{"id":"heading","type":"heading_2","heading_2":{"rich_text":[{"plain_text":"TODO"}]}}]}`), nil
+		case "GET /v1/blocks/heading/children":
+			return response(`{"results":[]}`), nil
+		case "GET /v1/blocks/" + sourceID + "/children":
+			return response(`{"results":[{"id":"old-heading","type":"heading_2","heading_2":{"rich_text":[{"plain_text":"TODO"}]}}]}`), nil
+		case "GET /v1/blocks/old-heading/children":
+			return response(`{"results":[{"id":"old-owner","type":"bulleted_list_item","has_children":true,"bulleted_list_item":{"rich_text":[{"plain_text":"담당 미정"}]}}]}`), nil
+		case "GET /v1/blocks/old-owner/children":
+			return response(`{"results":[{"id":"` + blockID + `","type":"to_do","to_do":{"rich_text":[{"plain_text":"` + updatedTitle + ` · 기한: ` + updatedDue + ` · "},{"plain_text":"출처","href":"` + sourceURL + `"}],"checked":false}}]}`), nil
+		case "GET /v1/blocks/cccccccccccccccccccccccccccccccc":
+			return response(`{"id":"` + blockID + `","type":"paragraph","paragraph":{"rich_text":[{"plain_text":"이전 내용"}]}}`), nil
+		case "GET /api/v10/channels/222222222222222222/messages":
+			return response(`[]`), nil
+		case "POST /api/v1/responses":
+			return response(`{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{\"candidate_id\":\"` + blockID + `\",\"status\":\"open\",\"certainty\":\"confirmed\"}"}]}]}`), nil
+		case "POST /v1/data_sources/meetings/query":
+			return response(`{"results":[{"id":"` + sourceID + `","url":"https://notion.so/previous"}]}`), nil
+		case "PATCH /v1/blocks/heading/children":
+			body, err := io.ReadAll(req.Body)
+			if err != nil || !strings.Contains(string(body), updatedTitle+" · 기한: "+updatedDue) || !strings.Contains(string(body), sourceURL) {
+				t.Fatalf("expected edited title and deadline in carryover, body=%s err=%v", body, err)
+			}
+			return response(`{"results":[{"id":"new-owner","type":"bulleted_list_item"}]}`), nil
+		default:
+			t.Fatalf("unexpected request %s %s", req.Method, req.URL)
+			return nil, nil
+		}
+	})
+	now := time.Date(2026, 11, 21, 10, 0, 0, 0, time.FixedZone("KST", 9*3600))
+	notion := notionCollector{api: api, meetingID: "meetings", now: now}
+	discord := discordClient{api: api, sourceID: "222222222222222222", now: now}
+	model := openAIClient{api: api, now: now}
+	source := &scheduledMeeting{Page: notionPage{ID: sourceID, URL: "https://notion.so/previous", LastEdited: "2026-11-20T12:00:00Z"}, Date: "2026-11-20"}
+	target := &scheduledMeeting{Page: notionPage{ID: targetID, URL: "https://notion.so/next"}, Date: "2026-11-28"}
+	var result Result
+	_, err := syncNextMeeting(context.Background(), Config{Mode: "notion-sync", Now: now}, notion, discord, model, source, target, &result)
+	if err != nil || result.CreatedTasks != 1 || result.Processed != 0 {
+		t.Fatalf("expected only the carried TODO to be created, result=%+v err=%v", result, err)
 	}
 }
 

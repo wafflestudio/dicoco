@@ -2,7 +2,9 @@ package opsreminder
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -54,6 +56,40 @@ func userKeys(cfg Config) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// Retry only invalid model output. Transport, auth, and cancellation failures terminate the run.
+func retryModelOutput[T any](ctx context.Context, request func() (T, error)) (T, error) {
+	result, err := request()
+	var invalid *invalidModelOutput
+	if errors.As(err, &invalid) && ctx.Err() == nil {
+		return request()
+	}
+	return result, err
+}
+
+// A nil verdict with no error means the candidate was deferred after repeated invalid output.
+func dailyVerdict(ctx context.Context, ai openAIClient, c Candidate, keys []string, result *Result) (*Verification, error) {
+	started := time.Now()
+	first, err := retryModelOutput(ctx, func() (Decision, error) { return ai.decide(ctx, c, keys) })
+	if err == nil {
+		var verified Verification
+		verified, err = retryModelOutput(ctx, func() (Verification, error) { return ai.verify(ctx, c, first, keys) })
+		if err == nil {
+			return &verified, nil
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	var invalid *invalidModelOutput
+	if !errors.As(err, &invalid) {
+		return nil, fmt.Errorf("model %s: %w", ai.mode, err)
+	}
+	result.ModelFailures++
+	slog.ErrorContext(ctx, "TODO candidate deferred", "stage", ai.mode, "operation", invalid.operation,
+		"reason", invalid.reason, "candidate_id", c.ID, "elapsed_ms", time.Since(started).Milliseconds())
+	return nil, nil
 }
 
 // Stage 1: find the last held meeting and the nearest scheduled meeting by DB Date.
@@ -134,8 +170,8 @@ func syncNextMeeting(ctx context.Context, cfg Config, n notionCollector, d disco
 	if cfg.TestLimit > 0 && len(candidates) > cfg.TestLimit {
 		candidates = candidates[:cfg.TestLimit]
 	}
-	result.Processed = len(candidates)
-	// A page can be prepared before the meeting. Require an agenda TODO touched on or after its Date.
+	// Only new decisions require an agenda TODO touched on or after the meeting Date.
+	// An unchanged agenda must not suppress work carried from the meeting's managed TODO list.
 	hasMeetingNote := false
 	for _, c := range candidates {
 		if len(c.Evidence) > 0 && c.Evidence[0].At.In(cfg.Now.Location()).Format("2006-01-02") >= source.Date {
@@ -144,8 +180,9 @@ func syncNextMeeting(ctx context.Context, cfg Config, n notionCollector, d disco
 		}
 	}
 	if !hasMeetingNote {
-		return heading, nil
+		candidates = nil
 	}
+	result.Processed = len(candidates)
 	if err := d.attachSourceThreads(ctx, candidates); err != nil {
 		return "", err
 	}
@@ -159,15 +196,11 @@ func syncNextMeeting(ctx context.Context, cfg Config, n notionCollector, d disco
 		if bySource[c.URL] || c.DoneReaction {
 			continue
 		}
-		first, err := ai.decide(ctx, c, keys)
+		v, err := dailyVerdict(ctx, ai, c, keys, result)
 		if err != nil {
 			return "", err
 		}
-		v, err := ai.verify(ctx, c, first, keys)
-		if err != nil {
-			return "", err
-		}
-		if v.Certainty != "confirmed" || v.Status != "open" || !knownEvidence(c, v.EvidenceRefs) {
+		if v == nil || v.Certainty != "confirmed" || v.Status != "open" || !knownEvidence(c, v.EvidenceRefs) {
 			continue
 		}
 		names := []string{}
@@ -276,15 +309,14 @@ func refreshCompletion(ctx context.Context, cfg Config, n notionCollector, d dis
 		t := tasks[indexes[j]]
 		done := c.DoneReaction
 		if !done {
-			first, err := ai.decide(ctx, c, keys)
+			v, err := dailyVerdict(ctx, ai, c, keys, result)
 			if err != nil {
 				return nil, err
 			}
-			v, err := ai.verify(ctx, c, first, keys)
-			if err != nil {
-				return nil, err
+			if v == nil {
+				continue
 			}
-			done = verifiedClosedFromThread(c, v)
+			done = verifiedClosedFromThread(c, *v)
 		}
 		if done {
 			if !cfg.DryRun {
@@ -416,8 +448,33 @@ func sendDueReminders(ctx context.Context, cfg Config, d discordClient, meetingD
 	return nil
 }
 
-func runDailyPipeline(ctx context.Context, cfg Config, api *apiClient) (Result, error) {
-	result := Result{DryRun: cfg.DryRun, TestMode: cfg.TestLimit > 0}
+// StageError reports the active pipeline stage without logging meeting or model input.
+type StageError struct {
+	Stage   string
+	Elapsed time.Duration
+	Err     error
+}
+
+func (e *StageError) Error() string { return e.Stage + ": " + e.Err.Error() }
+func (e *StageError) Unwrap() error { return e.Err }
+
+func runDailyPipeline(ctx context.Context, cfg Config, api *apiClient) (result Result, err error) {
+	result = Result{DryRun: cfg.DryRun, TestMode: cfg.TestLimit > 0}
+	stage := "select_meetings"
+	started := time.Now()
+	stageStarted := started
+	beginStage := func(next string) {
+		stage = next
+		stageStarted = time.Now()
+	}
+	defer func() {
+		switch {
+		case err != nil:
+			err = &StageError{Stage: stage, Elapsed: time.Since(stageStarted), Err: err}
+		case result.ModelFailures > 0:
+			err = &StageError{Stage: "partial_completion", Elapsed: time.Since(started), Err: fmt.Errorf("%d TODO candidates deferred after invalid model output", result.ModelFailures)}
+		}
+	}()
 	n := notionCollector{api: api, token: cfg.NotionToken, meetingID: cfg.MeetingDataSourceID, now: cfg.Now}
 	source, target, err := findMeetingPair(ctx, n, &result)
 	if err != nil {
@@ -427,11 +484,13 @@ func runDailyPipeline(ctx context.Context, cfg Config, api *apiClient) (Result, 
 		result.Skipped = append(result.Skipped, "no upcoming meeting page with a Date")
 		return result, nil
 	}
+	beginStage("discord_setup")
 	d := discordClient{api: api, token: cfg.DiscordToken, sourceID: cfg.SourceChannelID, reminderID: cfg.ReminderChannelID, now: cfg.Now}
 	if err := d.initialize(ctx); err != nil {
 		return result, err
 	}
 	ai := modelForRun(cfg, api)
+	beginStage("sync_next_meeting")
 	heading, err := syncNextMeeting(ctx, cfg, n, d, ai, source, target, &result)
 	if err != nil {
 		return result, err
@@ -442,6 +501,7 @@ func runDailyPipeline(ctx context.Context, cfg Config, api *apiClient) (Result, 
 	if heading == "" {
 		return result, nil
 	}
+	beginStage("read_target_todos")
 	tasks, _, err := n.managedTasks(ctx, heading, target.Page.URL, target.Date)
 	if err != nil {
 		return result, err
@@ -449,10 +509,12 @@ func runDailyPipeline(ctx context.Context, cfg Config, api *apiClient) (Result, 
 	if len(tasks) > 60 {
 		return result, fmt.Errorf("managed TODO count exceeds 60")
 	}
+	beginStage("refresh_completion")
 	open, err := refreshCompletion(ctx, cfg, n, d, ai, tasks, &result)
 	if err != nil {
 		return result, err
 	}
+	beginStage("send_reminders")
 	if err := sendDueReminders(ctx, cfg, d, target.Date, open, &result); err != nil {
 		return result, err
 	}
