@@ -32,17 +32,27 @@ type Conversation struct {
 	GuildID          string `json:"guild_id"`
 	SessionID        string `json:"session_id"`
 	ContextMessageID string
+	Location         Location `json:"location"`
+}
+
+// Location names the server channel and thread where the agent was invoked. Names are a snapshot from the
+// first request in a conversation; a later rename does not update them.
+type Location struct {
+	Kind    string `json:"kind"`
+	Channel string `json:"channel,omitempty"`
+	Thread  string `json:"thread,omitempty"`
 }
 
 type Request struct {
-	ID         string `json:"id"`
-	ThreadID   string `json:"thread_id"`
-	AuthorID   string `json:"author_id"`
-	AuthorName string `json:"author_name"`
-	Text       string `json:"text"`
-	Context    string `json:"context"`
-	Reset      bool   `json:"reset,omitempty"`
-	Status     string `json:"status"`
+	ID         string   `json:"id"`
+	ThreadID   string   `json:"thread_id"`
+	AuthorID   string   `json:"author_id"`
+	AuthorName string   `json:"author_name"`
+	Text       string   `json:"text"`
+	Context    string   `json:"context"`
+	Location   Location `json:"location"`
+	Reset      bool     `json:"reset,omitempty"`
+	Status     string   `json:"status"`
 }
 
 type state struct {
@@ -80,15 +90,12 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 	if m == nil || m.Message == nil || m.Author == nil || m.Author.Bot || m.WebhookID != "" {
 		return
 	}
-	if h.handleModelCommand(s, botID, m) {
-		return
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	conversation, followup := h.state.Threads[m.ChannelID]
-	isDM := m.GuildID == ""
-	isThread := followup && !isDM
+	isThread := followup
 	var parentID string
+	var location Location
 	mentioned := false
 	for _, user := range m.Mentions {
 		if user != nil && user.ID == botID {
@@ -99,27 +106,43 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 	if !mentioned {
 		return
 	}
-	// Replies can mention the bot implicitly; DMs require a tag in the text.
-	if isDM && !strings.Contains(m.Content, "<@"+botID+">") && !strings.Contains(m.Content, "<@!"+botID+">") {
+	if m.GuildID == "" {
+		// The agent is server-only. Replies can mention the bot implicitly, so
+		// only an explicit tag gets a notice; other DMs go to the DM receipt handler.
+		if strings.Contains(m.Content, "<@"+botID+">") || strings.Contains(m.Content, "<@!"+botID+">") {
+			h.send(s, m.ChannelID, dmNotice)
+		}
 		return
 	}
 	if followup {
 		if conversation.GuildID != m.GuildID {
 			return
 		}
-	} else if !isDM {
+	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		channel, err := s.Channel(m.ChannelID, discordgo.WithContext(ctx))
-		cancel()
 		if err != nil {
+			cancel()
 			log.Printf("[agent] inspect channel for request %s: %v", m.ID, err)
 			return
 		}
 		if channel.GuildID != m.GuildID {
+			cancel()
 			return
 		}
 		isThread = channel.IsThread()
 		parentID = channel.ParentID
+		location = Location{Kind: "channel", Channel: channel.Name}
+		if isThread {
+			location = Location{Kind: "thread", Thread: channel.Name}
+			parent, err := s.Channel(parentID, discordgo.WithContext(ctx))
+			if err != nil {
+				log.Printf("[agent] inspect parent channel for request %s: %v", m.ID, err)
+			} else if parent != nil {
+				location.Channel = parent.Name
+			}
+		}
+		cancel()
 	}
 	for _, r := range h.state.Requests {
 		if r.ID == m.ID {
@@ -188,7 +211,7 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 		}
 		priorContext = threadContext(messages)
 	}
-	if !followup && !isDM && !isThread {
+	if !followup && !isThread {
 		thread, err := s.MessageThreadStart(m.ChannelID, m.ID, threadName(text), 1440)
 		if err != nil {
 			log.Printf("[agent] create thread: %v", err)
@@ -196,13 +219,18 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 			return
 		}
 		threadID = thread.ID
+		location.Kind = "thread"
+		location.Thread = thread.Name
+		if location.Thread == "" {
+			location.Thread = threadName(text)
+		}
 	}
 	if !followup {
-		conversation = Conversation{GuildID: m.GuildID}
+		conversation = Conversation{GuildID: m.GuildID, Location: location}
 	}
 	conversation.ContextMessageID = m.ID
 	h.state.Threads[threadID] = conversation
-	h.state.Requests = append(h.state.Requests, Request{ID: m.ID, ThreadID: threadID, AuthorID: m.Author.ID, AuthorName: m.Author.Username, Text: text, Context: priorContext, Reset: text == "/new", Status: "queued"})
+	h.state.Requests = append(h.state.Requests, Request{ID: m.ID, ThreadID: threadID, AuthorID: m.Author.ID, AuthorName: m.Author.Username, Text: text, Context: priorContext, Location: conversation.Location, Reset: text == "/new", Status: "queued"})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := s.MessageReactionAdd(m.ChannelID, m.ID, "✅", discordgo.WithContext(ctx)); err != nil {
 		log.Printf("[agent] acknowledge request %s: %v", m.ID, err)
@@ -289,7 +317,8 @@ func (h *Handler) process(ctx context.Context, s discordAPI, r Request) bool {
 	var answer string
 	if err == nil {
 		author, _ := json.Marshal(map[string]string{"id": r.AuthorID, "name": r.AuthorName})
-		answer, err = h.engine.Ask(workCtx, sessionID, r.ID, r.Context+"현재 요청의 Discord 작성자: "+string(author)+"\n\n"+r.Text)
+		location, _ := json.Marshal(r.Location)
+		answer, err = h.engine.Ask(workCtx, sessionID, r.ID, r.Context+"현재 요청의 Discord 위치: "+string(location)+"\n현재 요청의 Discord 작성자: "+string(author)+"\n\n"+r.Text)
 	}
 	stopTyping()
 	if err != nil {
@@ -426,6 +455,8 @@ func (h *Handler) send(s discordAPI, channelID, text string) error {
 	}
 	return nil
 }
+
+const dmNotice = "DM에서는 에이전트를 사용할 수 없어요. 서버 채널에서 봇을 멘션해 주세요."
 
 func threadName(text string) string {
 	text = strings.Join(strings.Fields(text), " ")

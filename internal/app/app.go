@@ -61,6 +61,12 @@ func Run() error {
 			defer closeAuth()
 			engineEnvironment = []string{"GH_CONFIG_DIR=" + dir, "GH_PROMPT_DISABLED=1", "GH_PAGER=cat", "GH_NO_UPDATE_NOTIFIER=1"}
 		}
+		if cfg.OpenRouterAPIKey != "" {
+			if cfg.OpenCodeURL != "" {
+				return fmt.Errorf("the agent OpenRouter key requires local OpenCode; leave OPENCODE_URL unset")
+			}
+			engineEnvironment = append(engineEnvironment, "OPENROUTER_API_KEY="+cfg.OpenRouterAPIKey)
+		}
 		var engine *opencode.Client
 		if cfg.OpenCodeURL == "" {
 			var closeEngine func()

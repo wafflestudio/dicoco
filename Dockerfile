@@ -63,8 +63,9 @@ COPY --chown=root:root cmd /workspace/dicoco/cmd
 COPY --chown=root:root internal /workspace/dicoco/internal
 COPY --chown=root:root AGENTS.md README.md /workspace/dicoco/
 
-ENV OPENCODE_DIRECTORY=/workspace/dicoco \
-    OPENCODE_MODEL=opencode/glm-5.3-flash-free \
+ENV AGENT_ENABLED=true \
+    OPENCODE_DIRECTORY=/workspace/dicoco \
+    OPENCODE_MODEL=openrouter/deepseek/deepseek-v4.1-flash-1017 \
     XDG_DATA_HOME=/data/opencode/data \
     XDG_STATE_HOME=/data/opencode/state \
     XDG_CONFIG_HOME=/data/opencode/config \

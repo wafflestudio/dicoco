@@ -33,8 +33,6 @@ func TestGlobalModelAcrossExistingSessions(t *testing.T) {
 				t.Error("missing location-scoped catalog")
 			}
 			w.Write([]byte(modelFixture))
-		case r.URL.Path == "/api/model/default":
-			w.Write([]byte(`{"data":{"id":"one","providerID":"opencode","name":"One Free"}}`))
 		case strings.HasSuffix(r.URL.Path, "/model"):
 			var body struct {
 				Model struct{ ID, ProviderID string }
@@ -60,36 +58,23 @@ func TestGlobalModelAcrossExistingSessions(t *testing.T) {
 	defer srv.Close()
 	c, _ := New(srv.URL, "", "/workspace")
 	ctx := context.Background()
-	models, err := c.Models(ctx)
-	if err != nil || len(models) != 2 {
-		t.Fatalf("free models: %v %v", models, err)
-	}
-	encoded, _ := json.Marshal(models)
-	if strings.Contains(string(encoded), "never-display-this") {
-		t.Fatal("provider credentials leaked into display metadata")
-	}
-	current, err := c.CurrentModel(ctx)
-	if err != nil || !strings.Contains(current, "opencode/one") {
-		t.Fatalf("default model: %q %v", current, err)
-	}
-	if _, err := c.SelectModel(ctx, "Two Free"); err != nil {
+	if _, err := c.SelectModel(ctx, "opencode/two"); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"existing-thread", "existing-dm"} {
+	for _, id := range []string{"existing-thread", "existing-other"} {
 		if _, err := c.Ask(ctx, id, "request", "hello"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	want := "/api/session/existing-thread/model:opencode/two,prompt,/api/session/existing-dm/model:opencode/two,prompt"
+	want := "/api/session/existing-thread/model:opencode/two,prompt,/api/session/existing-other/model:opencode/two,prompt"
 	if strings.Join(events, ",") != want {
 		t.Fatalf("global model was not applied before prompts: %v", events)
 	}
-	if _, err := c.SelectModel(ctx, "paid"); !errors.Is(err, ErrModelUnavailable) {
-		t.Fatalf("paid selection accepted: %v", err)
+	if _, err := c.SelectModel(ctx, "opencode/no-tools"); !errors.Is(err, ErrModelUnavailable) {
+		t.Fatalf("model without tools accepted: %v", err)
 	}
-	current, _ = c.CurrentModel(ctx)
-	if current != "opencode/two" {
-		t.Fatalf("failed selection changed current model: %s", current)
+	if c.selectedModel.String() != "opencode/two" {
+		t.Fatalf("failed selection changed current model: %s", c.selectedModel)
 	}
 	failSwitch = true
 	if _, err := c.Ask(ctx, "existing-thread", "request", "hello"); err == nil {
@@ -111,12 +96,13 @@ func TestLiveModelSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stop()
-	models, err := c.Models(ctx)
+	models, err := c.catalog(ctx)
+	for i := 0; err == nil && len(models) == 0 && i < 20; i++ {
+		time.Sleep(500 * time.Millisecond)
+		models, err = c.catalog(ctx)
+	}
 	if err != nil || len(models) == 0 {
 		t.Fatalf("actual model catalog: %d models, %v", len(models), err)
-	}
-	if _, err := c.CurrentModel(ctx); err != nil {
-		t.Fatal(err)
 	}
 	selected, err := c.SelectModel(ctx, models[0].String())
 	if err != nil {
@@ -137,5 +123,39 @@ func TestLiveModelSelection(t *testing.T) {
 	if response.Data.Model.ID != selected.ID || response.Data.Model.ProviderID != selected.ProviderID {
 		t.Fatalf("model selection was not applied: %+v", response.Data.Model)
 	}
-	t.Logf("actual API: %d free models; session model selection verified without inference", len(models))
+	t.Logf("actual API: %d models; session model selection verified without inference", len(models))
+}
+
+func TestSelectPaidModelWaitsForCatalogAndSkipsRouters(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		if calls == 1 {
+			// OpenCode answers with an empty catalog right after startup.
+			w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		w.Write([]byte(`{"data":[
+ {"id":"anthropic/claude-haiku-5.5","providerID":"openrouter","name":"Haiku","enabled":true,"status":"active","capabilities":{"tools":true},"cost":[{"input":0.1,"output":0.5}]},
+ {"id":"anthropic/claude-opus-5.5","providerID":"openrouter","name":"Opus","enabled":true,"status":"active","capabilities":{"tools":true},"cost":[{"input":4,"output":20}]},
+ {"id":"openrouter/auto","providerID":"openrouter","name":"Auto","enabled":true,"status":"active","capabilities":{"tools":true},"cost":[{"input":0,"output":0}]},
+ {"id":"openrouter/free","providerID":"openrouter","name":"Free Router","enabled":true,"status":"active","capabilities":{"tools":true},"cost":[{"input":0,"output":0}]},
+ {"id":"gemma:free","providerID":"openrouter","name":"Gemma","enabled":true,"status":"active","capabilities":{"tools":true},"cost":[{"input":0,"output":0}]}
+]}`))
+	}))
+	defer srv.Close()
+	c, _ := New(srv.URL, "", "/workspace")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	m, err := c.SelectModel(ctx, "openrouter/anthropic/claude-haiku-5.5")
+	if err != nil || m.String() != "openrouter/anthropic/claude-haiku-5.5" || calls < 2 {
+		t.Fatalf("paid configured model: %v %v after %d calls", m, err, calls)
+	}
+	if _, err := c.SelectModel(ctx, "openrouter/openrouter/auto"); !errors.Is(err, ErrModelUnavailable) {
+		t.Fatalf("router accepted: %v", err)
+	}
+	if _, err := c.SelectModel(ctx, "openrouter/openrouter/free"); err != nil {
+		t.Fatalf("free router rejected: %v", err)
+	}
 }

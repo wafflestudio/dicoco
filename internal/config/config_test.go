@@ -106,3 +106,38 @@ func TestGitHubAppSecretFiles(t *testing.T) {
 		t.Fatal("mounted key without App ID should produce a configuration error")
 	}
 }
+
+func TestAgentOpenRouterKeyFile(t *testing.T) {
+	dir := t.TempDir()
+	token := filepath.Join(dir, "token")
+	key := filepath.Join(dir, "agent_openrouter_key")
+	if err := os.WriteFile(token, []byte("discord"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DISCORD_TOKEN_FILE", token)
+	t.Setenv("AGENT_ENABLED", "true")
+	t.Setenv("AGENT_ONLY", "")
+	t.Setenv("OPENCODE_URL", "")
+	t.Setenv("OPENCODE_DIRECTORY", dir)
+	t.Setenv("OPENCODE_PASSWORD_FILE", "")
+	t.Setenv("GITHUB_APP_ID_FILE", filepath.Join(dir, "missing-id"))
+	t.Setenv("GITHUB_APP_PRIVATE_KEY_FILE", filepath.Join(dir, "missing-key"))
+
+	t.Setenv("OPENROUTER_API_KEY_FILE", key)
+	if _, err := Load(); err == nil {
+		t.Fatal("explicit missing key file accepted")
+	}
+	if err := os.WriteFile(key, []byte(" sk-or-agent\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil || cfg.OpenRouterAPIKey != "sk-or-agent" {
+		t.Fatalf("key file: %q %v", cfg.OpenRouterAPIKey, err)
+	}
+	if err := os.WriteFile(key, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); err == nil {
+		t.Fatal("empty key file accepted")
+	}
+}

@@ -55,7 +55,7 @@ jobs:
     env:
       IMAGE_URI: ${{ vars.OCIR_REGISTRY }}/${{ vars.OCIR_IMAGE }}
       IMAGE_TAG: ${{ github.sha }}
-      AGENT_VARIANT: disabled
+      AGENT_VARIANT: enabled
 
     steps:
       - name: Checkout

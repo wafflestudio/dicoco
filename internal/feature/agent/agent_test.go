@@ -169,43 +169,36 @@ func TestMentionsRoutingAndDedup(t *testing.T) {
 	}
 }
 
-func TestDMAndAnyGuildChannel(t *testing.T) {
-	_, d, e := testHandler(t)
-	h := New(e)
-	h.discord = d
-	h.handle(d, "bot", event("guild", "channel", "guild", "<@bot> request in any channel", true))
-	h.handle(d, "bot", event("dm", "dm-channel", "", "<@bot> question", true))
-	if len(h.state.Requests) != 2 || h.state.Requests[1].ID != "dm" {
-		t.Fatal("guild and DM mentions must both work without an admin channel")
-	}
-	runWorker(t, h)
-	awaitStatus(t, h, "dm", "completed")
-}
-
-func TestDMRequiresExplicitMention(t *testing.T) {
+func TestAnyGuildChannelButNotDM(t *testing.T) {
 	h, d, _ := testHandler(t)
-	for _, text := range []string{"ordinary DM", "!긁기", "reply without a tag"} {
+	h.handle(d, "bot", event("guild", "channel", "guild", "<@bot> request in any channel", true))
+	if len(h.state.Requests) != 1 || h.state.Requests[0].ID != "guild" {
+		t.Fatal("guild mentions must work without an admin channel")
+	}
+	for _, text := range []string{"ordinary DM", "!긁기", "reply without a tag", "모델 변경 x"} {
 		h.handle(d, "bot", event(text, "dm-channel", "", text, true))
 	}
-	if len(h.state.Requests) != 0 || len(h.state.Threads) != 0 || len(d.sent) != 0 {
+	if len(h.state.Requests) != 1 || len(d.sent) != 0 {
 		t.Fatal("untagged DMs must be left to the DM receipt handler")
 	}
-	h.handle(d, "bot", event("tagged", "dm-channel", "", "<@!bot> !긁기", true))
-	if len(h.state.Requests) != 1 || h.state.Requests[0].Text != "!긁기" {
-		t.Fatal("explicitly tagged DMs must reach the agent, including prefix commands")
+	h.handle(d, "bot", event("tagged", "dm-channel", "", "<@!bot> question", true))
+	if len(h.state.Requests) != 1 || len(h.state.Threads) != 1 {
+		t.Fatal("tagged DMs must not reach the agent")
+	}
+	if len(d.sent) != 1 || d.sent[0] != "dm-channel:"+dmNotice {
+		t.Fatalf("tagged DM notice: %v", d.sent)
 	}
 }
 
-func TestSequentialFollowupsAndDMSessions(t *testing.T) {
+func TestSequentialFollowupsAndSessions(t *testing.T) {
 	h, d, e := testHandler(t)
 	e.started = make(chan string, 4)
 	e.release = make(chan struct{}, 4)
 	h.handle(d, "bot", event("first", "channel", "guild", "<@bot> question", true))
 	h.handle(d, "bot", event("followup", "thread-first", "guild", "<@bot> follow up", true))
-	h.handle(d, "bot", event("dm", "dm-channel", "", "<@bot> private question", true))
 	h.handle(d, "bot", event("other", "another-channel", "guild", "<@bot> separate thread", true))
 	runWorker(t, h)
-	for _, id := range []string{"first", "followup", "dm", "other"} {
+	for _, id := range []string{"first", "followup", "other"} {
 		select {
 		case got := <-e.started:
 			if got != id {
@@ -224,11 +217,11 @@ func TestSequentialFollowupsAndDMSessions(t *testing.T) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.created != 3 || e.sessions[0] != e.sessions[1] || e.sessions[0] == e.sessions[2] || e.sessions[0] == e.sessions[3] || e.sessions[2] == e.sessions[3] {
+	if e.created != 2 || e.sessions[0] != e.sessions[1] || e.sessions[0] == e.sessions[2] {
 		t.Fatalf("session isolation: %v", e.sessions)
 	}
 	if d.threads != 2 {
-		t.Fatal("expected two server threads; DM must not create a thread")
+		t.Fatal("expected two server threads")
 	}
 	if !strings.Contains(e.texts[0], "author") {
 		t.Fatal("missing author")
@@ -285,7 +278,7 @@ func TestTimeoutInterruptsBeforeNextRequest(t *testing.T) {
 	h, d, e := testHandler(t)
 	h.timeout = 15 * time.Millisecond
 	e.release = make(chan struct{})
-	h.handle(d, "bot", event("timeout", "dm", "", "<@bot> question", true))
+	h.handle(d, "bot", event("timeout", "channel", "guild", "<@bot> question", true))
 	runWorker(t, h)
 	awaitStatus(t, h, "timeout", "failed")
 	e.mu.Lock()
@@ -305,5 +298,34 @@ func TestSplitMessagePreservesUnicode(t *testing.T) {
 		if len(utf16.Encode([]rune(part))) > 1900 {
 			t.Fatal("Discord message too long")
 		}
+	}
+}
+
+func TestPromptIncludesInvocationLocation(t *testing.T) {
+	h, d, e := testHandler(t)
+	d.channels = map[string]*discordgo.Channel{
+		"general":  {ID: "general", Name: "general", Type: discordgo.ChannelTypeGuildText, GuildID: "guild"},
+		"parent":   {ID: "parent", Name: "dev", Type: discordgo.ChannelTypeGuildText, GuildID: "guild"},
+		"existing": {ID: "existing", Name: "배포 논의", Type: discordgo.ChannelTypeGuildPublicThread, ParentID: "parent", GuildID: "guild"},
+	}
+	h.handle(d, "bot", event("1", "general", "guild", "<@bot> look", true))
+	h.handle(d, "bot", event("2", "existing", "guild", "<@bot> check", true))
+	h.handle(d, "bot", event("3", "existing", "guild", "<@bot> again", true))
+	want := map[string]Location{
+		"1": {Kind: "thread", Channel: "general", Thread: "조사 · look"},
+		"2": {Kind: "thread", Channel: "dev", Thread: "배포 논의"},
+		"3": {Kind: "thread", Channel: "dev", Thread: "배포 논의"},
+	}
+	for _, r := range h.state.Requests {
+		if r.Location != want[r.ID] {
+			t.Fatalf("request %s location = %#v", r.ID, r.Location)
+		}
+	}
+	runWorker(t, h)
+	awaitStatus(t, h, "3", "completed")
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.texts) == 0 || !strings.Contains(e.texts[0], `현재 요청의 Discord 위치: {"kind":"thread","channel":"general","thread":"조사 · look"}`) {
+		t.Fatalf("prompt missing location: %q", e.texts)
 	}
 }

@@ -10,6 +10,10 @@ import (
 
 const DefaultDiscordTokenFile = "/var/run/secrets/discord-bot/token"
 
+// DefaultAgentOpenRouterKeyFile is the agent-only OpenRouter key. It is kept
+// separate from the ops reminder's openrouter_key for billing and limits.
+const DefaultAgentOpenRouterKeyFile = "/var/run/secrets/discord-bot/agent_openrouter_key"
+
 type Config struct {
 	DiscordToken         string
 	DiscordTokenFile     string
@@ -20,6 +24,7 @@ type Config struct {
 	OpenCodeDirectory    string
 	OpenCodeBinary       string
 	OpenCodeModel        string
+	OpenRouterAPIKey     string
 	GitHubAppID          string
 	GitHubPrivateKeyFile string
 }
@@ -98,6 +103,19 @@ func Load() (Config, error) {
 			}
 		} else if !filepath.IsAbs(cfg.OpenCodeDirectory) {
 			return Config{}, fmt.Errorf("external OpenCode requires an absolute OPENCODE_DIRECTORY on that server")
+		}
+		keyFile := os.Getenv("OPENROUTER_API_KEY_FILE")
+		explicit := keyFile != ""
+		if !explicit {
+			keyFile = DefaultAgentOpenRouterKeyFile
+		}
+		if key, err := os.ReadFile(keyFile); err == nil {
+			cfg.OpenRouterAPIKey = strings.TrimSpace(string(key))
+			if cfg.OpenRouterAPIKey == "" {
+				return Config{}, fmt.Errorf("OpenRouter key file %q is empty", keyFile)
+			}
+		} else if explicit || !os.IsNotExist(err) {
+			return Config{}, fmt.Errorf("read OpenRouter key file: %w", err)
 		}
 		if path := os.Getenv("OPENCODE_PASSWORD_FILE"); path != "" {
 			password, err := os.ReadFile(path)

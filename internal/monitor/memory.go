@@ -15,7 +15,7 @@ import (
 const (
 	Interval       = 10 * time.Second
 	ReportInterval = time.Minute
-	Threshold      = uint64(800 * 1024 * 1024)
+	Threshold      = uint64(450 * 1024 * 1024)
 )
 
 func Run(ctx context.Context) {
@@ -24,7 +24,7 @@ func Run(ctx context.Context) {
 		log.Printf("[memory] container monitoring unavailable: %v", err)
 		return
 	}
-	log.Printf("[memory] sampling every 10s, reporting every 1m; warning at 800MiB; source=%s (includes page cache)", source)
+	log.Printf("[memory] sampling every 10s, reporting every 1m; warning at 450MiB; source=%s (includes page cache)", source)
 	ticker := time.NewTicker(Interval)
 	defer ticker.Stop()
 	var nextReport time.Time
@@ -44,7 +44,7 @@ func Run(ctx context.Context) {
 				continue
 			}
 			if usage >= Threshold {
-				log.Printf("[memory] HIGH container_memory=%.1fMiB threshold=800MiB source=%s", float64(usage)/(1024*1024), source)
+				log.Printf("[memory] HIGH container_memory=%.1fMiB threshold=450MiB source=%s", float64(usage)/(1024*1024), source)
 			} else if !now.Before(nextReport) {
 				log.Printf("[memory] container_memory=%.1fMiB source=%s", float64(usage)/(1024*1024), source)
 			}
