@@ -35,7 +35,7 @@ type Conversation struct {
 	Location         Location `json:"location"`
 }
 
-// Location names where the agent was invoked. Names are a snapshot from the
+// Location names the server channel and thread where the agent was invoked. Names are a snapshot from the
 // first request in a conversation; a later rename does not update them.
 type Location struct {
 	Kind    string `json:"kind"`
@@ -90,16 +90,12 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 	if m == nil || m.Message == nil || m.Author == nil || m.Author.Bot || m.WebhookID != "" {
 		return
 	}
-	if h.handleModelCommand(s, botID, m) {
-		return
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	conversation, followup := h.state.Threads[m.ChannelID]
-	isDM := m.GuildID == ""
-	isThread := followup && !isDM
+	isThread := followup
 	var parentID string
-	location := Location{Kind: "dm"}
+	var location Location
 	mentioned := false
 	for _, user := range m.Mentions {
 		if user != nil && user.ID == botID {
@@ -110,15 +106,19 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 	if !mentioned {
 		return
 	}
-	// Replies can mention the bot implicitly; DMs require a tag in the text.
-	if isDM && !strings.Contains(m.Content, "<@"+botID+">") && !strings.Contains(m.Content, "<@!"+botID+">") {
+	if m.GuildID == "" {
+		// The agent is server-only. Replies can mention the bot implicitly, so
+		// only an explicit tag gets a notice; other DMs go to the DM receipt handler.
+		if strings.Contains(m.Content, "<@"+botID+">") || strings.Contains(m.Content, "<@!"+botID+">") {
+			h.send(s, m.ChannelID, dmNotice)
+		}
 		return
 	}
 	if followup {
 		if conversation.GuildID != m.GuildID {
 			return
 		}
-	} else if !isDM {
+	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		channel, err := s.Channel(m.ChannelID, discordgo.WithContext(ctx))
 		if err != nil {
@@ -211,7 +211,7 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 		}
 		priorContext = threadContext(messages)
 	}
-	if !followup && !isDM && !isThread {
+	if !followup && !isThread {
 		thread, err := s.MessageThreadStart(m.ChannelID, m.ID, threadName(text), 1440)
 		if err != nil {
 			log.Printf("[agent] create thread: %v", err)
@@ -455,6 +455,8 @@ func (h *Handler) send(s discordAPI, channelID, text string) error {
 	}
 	return nil
 }
+
+const dmNotice = "DM에서는 에이전트를 사용할 수 없어요. 서버 채널에서 봇을 멘션해 주세요."
 
 func threadName(text string) string {
 	text = strings.Join(strings.Fields(text), " ")

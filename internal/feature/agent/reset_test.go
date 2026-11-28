@@ -14,7 +14,7 @@ func TestNewResetsOnlyItsConversationAndSkipsOldHistory(t *testing.T) {
 		"thread": {ID: "thread", Type: discordgo.ChannelTypeGuildPublicThread, ParentID: "parent", GuildID: "guild"},
 	}
 	h.state.Threads["thread"] = Conversation{GuildID: "guild", SessionID: "old-thread-session", ContextMessageID: "90"}
-	h.state.Threads["dm-other"] = Conversation{SessionID: "other-user-session"}
+	h.state.Threads["other-thread"] = Conversation{SessionID: "other-user-session"}
 	h.handle(d, "bot", event("100", "thread", "guild", "<@bot> /new", true))
 	// A replay must not enqueue a second reset.
 	h.handle(d, "bot", event("100", "thread", "guild", "<@bot> /new", true))
@@ -39,7 +39,7 @@ func TestNewResetsOnlyItsConversationAndSkipsOldHistory(t *testing.T) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.state.Threads["dm-other"].SessionID != "other-user-session" || h.state.Threads["thread"].ContextMessageID != "104" {
+	if h.state.Threads["other-thread"].SessionID != "other-user-session" || h.state.Threads["thread"].ContextMessageID != "104" {
 		t.Fatal("reset affected another conversation or rolled back the context cursor")
 	}
 }
@@ -48,15 +48,18 @@ func TestNewIsOrderedAfterRunningRequest(t *testing.T) {
 	h, d, e := testHandler(t)
 	e.started = make(chan string, 2)
 	e.release = make(chan struct{}, 2)
-	h.handle(d, "bot", event("10", "dm", "", "<@bot> first", true))
+	d.channels = map[string]*discordgo.Channel{
+		"thread": {ID: "thread", Type: discordgo.ChannelTypeGuildPublicThread, ParentID: "parent", GuildID: "guild"},
+	}
+	h.handle(d, "bot", event("10", "thread", "guild", "<@bot> first", true))
 	runWorker(t, h)
 	select {
 	case <-e.started:
 	case <-time.After(2 * time.Second):
 		t.Fatal("first request never started")
 	}
-	h.handle(d, "bot", event("11", "dm", "", "<@bot> /new", true))
-	h.handle(d, "bot", event("12", "dm", "", "<@bot> second", true))
+	h.handle(d, "bot", event("11", "thread", "guild", "<@bot> /new", true))
+	h.handle(d, "bot", event("12", "thread", "guild", "<@bot> second", true))
 	e.release <- struct{}{}
 	select {
 	case id := <-e.started:
