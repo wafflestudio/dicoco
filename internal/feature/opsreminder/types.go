@@ -87,6 +87,7 @@ type Result struct {
 	PlannedTasks      []PipelineTask    `json:"planned_tasks,omitempty"`
 	CreatedTasks      int               `json:"created_tasks,omitempty"`
 	CheckedTasks      int               `json:"checked_tasks,omitempty"`
+	ModelFailures     int               `json:"model_failures,omitempty"`
 	Collected         int               `json:"collected"`
 	Eligible          int               `json:"eligible"`
 	AlreadySent       int               `json:"already_sent"`

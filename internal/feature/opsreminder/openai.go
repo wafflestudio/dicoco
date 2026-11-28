@@ -22,6 +22,24 @@ type openAIClient struct {
 	nextMeetingDate string
 }
 
+type invalidModelOutput struct {
+	operation string
+	reason    string
+}
+
+func (e *invalidModelOutput) Error() string {
+	return "invalid model " + e.operation + " response: " + e.reason
+}
+
+func validModelStatus(status string) bool {
+	switch status {
+	case "open", "done", "canceled", "uncertain", "not_task":
+		return true
+	default:
+		return false
+	}
+}
+
 func (o openAIClient) decide(ctx context.Context, c Candidate, allowedKeys []string) (Decision, error) {
 	// Keep the model input bounded. Excessive context is an ambiguous decision, not a reason to silently truncate evidence.
 	raw, err := json.Marshal(map[string]any{"candidate": c, "allowed_assignee_keys": allowedKeys, "today_kst": o.now.Format("2006-01-02"), "next_meeting_date": o.nextMeetingDate})
@@ -62,10 +80,13 @@ func (o openAIClient) decide(ctx context.Context, c Candidate, allowedKeys []str
 	}
 	var d Decision
 	if err := json.Unmarshal([]byte(output), &d); err != nil {
-		return Decision{}, fmt.Errorf("OpenRouter decision invalid JSON: %w", err)
+		return Decision{}, &invalidModelOutput{operation: "decision", reason: "invalid_json"}
 	}
 	if d.CandidateID != c.ID {
-		return Decision{}, fmt.Errorf("OpenRouter returned another candidate ID")
+		return Decision{}, &invalidModelOutput{operation: "decision", reason: "candidate_id_mismatch"}
+	}
+	if !validModelStatus(d.Status) {
+		return Decision{}, &invalidModelOutput{operation: "decision", reason: "invalid_status"}
 	}
 	return d, nil
 }
@@ -112,10 +133,16 @@ func (o openAIClient) verify(ctx context.Context, c Candidate, first Decision, a
 	}
 	var v Verification
 	if err := json.Unmarshal([]byte(output), &v); err != nil {
-		return Verification{}, fmt.Errorf("OpenRouter verification invalid JSON: %w", err)
+		return Verification{}, &invalidModelOutput{operation: "verification", reason: "invalid_json"}
 	}
-	if v.CandidateID != c.ID || (v.Certainty != "confirmed" && v.Certainty != "uncertain") {
-		return Verification{}, fmt.Errorf("OpenRouter verification invalid candidate or certainty")
+	if v.CandidateID != c.ID {
+		return Verification{}, &invalidModelOutput{operation: "verification", reason: "candidate_id_mismatch"}
+	}
+	if v.Certainty != "confirmed" && v.Certainty != "uncertain" {
+		return Verification{}, &invalidModelOutput{operation: "verification", reason: "invalid_certainty"}
+	}
+	if !validModelStatus(v.Status) {
+		return Verification{}, &invalidModelOutput{operation: "verification", reason: "invalid_status"}
 	}
 	return v, nil
 }

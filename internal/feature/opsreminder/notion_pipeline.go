@@ -3,6 +3,7 @@ package opsreminder
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -144,6 +145,9 @@ func (n notionCollector) todoHeading(ctx context.Context, p notionPage, create b
 			conclusion = b.ID
 		}
 		if b.Type == "heading_2" && t == "TODO" {
+			if heading != "" {
+				return "", fmt.Errorf("meeting %s has multiple TODO headings", p.ID)
+			}
 			heading = b.ID
 		}
 	}
@@ -157,14 +161,19 @@ func (n notionCollector) todoHeading(ctx context.Context, p notionPage, create b
 		return "", fmt.Errorf("meeting %s has no conclusion heading", p.ID)
 	}
 	child := map[string]any{"object": "block", "type": "heading_2", "heading_2": map[string]any{"rich_text": []any{notionText("TODO")}, "is_toggleable": true}}
-	added, err := n.appendChildren(ctx, p.ID, []any{child}, conclusion)
-	if err != nil {
-		return "", err
+	added, appendErr := n.appendChildren(ctx, p.ID, []any{child}, conclusion)
+	if appendErr == nil && len(added) == 1 && added[0].ID != "" && added[0].Type == "heading_2" {
+		text, _, _ := blockContent(added[0])
+		if text == "TODO" {
+			return added[0].ID, nil
+		}
 	}
-	if len(added) != 1 || added[0].ID == "" {
-		return "", fmt.Errorf("Notion TODO heading creation unconfirmed")
+	// Notion can commit an append without returning the created block. Read back before writing any tasks.
+	heading, readErr := n.todoHeading(ctx, p, false)
+	if readErr == nil && heading != "" {
+		return heading, nil
 	}
-	return added[0].ID, nil
+	return "", errors.Join(fmt.Errorf("Notion TODO heading creation unconfirmed for meeting %s", p.ID), appendErr, readErr)
 }
 func parseManagedTask(b notionBlock, owner, pageURL, meetingDate string) (managedTask, error) {
 	var raw struct {

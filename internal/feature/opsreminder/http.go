@@ -19,13 +19,9 @@ type apiHTTPError struct {
 	Host       string
 	StatusCode int
 	Code       string
-	Detail     string
 }
 
 func (e *apiHTTPError) Error() string {
-	if e.Detail != "" {
-		return fmt.Sprintf("%s HTTP %d: %s", e.Host, e.StatusCode, e.Detail)
-	}
 	if e.Code != "" {
 		return fmt.Sprintf("%s HTTP %d (%s)", e.Host, e.StatusCode, e.Code)
 	}
@@ -81,15 +77,11 @@ func (a *apiClient) request(ctx context.Context, method, endpoint string, header
 			status := &apiHTTPError{Host: req.URL.Host, StatusCode: resp.StatusCode}
 			var parsed struct {
 				Error struct {
-					Code    string `json:"code"`
-					Message string `json:"message"`
+					Code string `json:"code"`
 				} `json:"error"`
 			}
 			if json.Unmarshal(body, &parsed) == nil {
 				status.Code = parsed.Error.Code
-				if req.URL.Host == "openrouter.ai" && len(parsed.Error.Message) < 300 {
-					status.Detail = parsed.Error.Message
-				}
 			}
 			return status
 		}
