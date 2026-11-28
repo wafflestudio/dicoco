@@ -1,6 +1,6 @@
 # OpenCode 에이전트 운영 안내
 
-배포 워크플로는 `AGENT_VARIANT=enabled`로 OpenCode와 GitHub CLI를 포함한 이미지를 만든다. 봇은 실행 환경에 `AGENT_ENABLED=true`가 있을 때만 에이전트를 시작한다. 로컬 이미지는 `docker build --build-arg AGENT_VARIANT=enabled .`로 만든다.
+배포 워크플로는 `AGENT_VARIANT=enabled`로 OpenCode와 GitHub CLI를 포함한 이미지를 만든다. 이 이미지는 `AGENT_ENABLED=true`가 기본이라 별도 설정 없이 에이전트를 시작하고, 기본 이미지(`disabled`)는 `AGENT_ENABLED=false`다. 코드 기본값은 `false`이므로 이미지 밖에서 실행할 때는 `AGENT_ENABLED=true`를 명시한다. 로컬 이미지는 `docker build --build-arg AGENT_VARIANT=enabled .`로 만든다.
 
 기본 모델은 OpenRouter의 `deepseek/deepseek-v4.1-flash-1017`(유료)다. 전체 ID는 OpenCode 제공자 ID `openrouter`와 OpenRouter 모델 ID `deepseek/deepseek-v4.1-flash-1017`을 이어 붙인 `openrouter/deepseek/deepseek-v4.1-flash-1017`이다. 에이전트 전용 OpenRouter 키를 사용하며, ops reminder의 `openrouter_key`와는 별개다.
 
@@ -58,7 +58,7 @@
 | 설정 | 기본값 | 설명 |
 |---|---|---|
 | `DISCORD_TOKEN_FILE` | `/var/run/secrets/discord-bot/token` | 기존 봇 토큰이 들어 있는 파일. **토큰 값이 아니라 파일 경로**를 지정한다. |
-| `AGENT_ENABLED` | `false` | `true`로 명시해야 OpenCode 에이전트를 실행한다. |
+| `AGENT_ENABLED` | `false` (`enabled` 이미지는 `true`) | `true`이면 OpenCode 에이전트를 실행한다. 배포에서 끄려면 `false`로 덮어쓴다. |
 | `AGENT_ONLY` | `false` | `true`면 에이전트만 등록한다. 로컬 테스트 시 기존 Notion·게임 등의 설정 없이 에이전트만 실행하는 용도. |
 | `OPENCODE_DIRECTORY` | 로컬 현재 디렉터리, 이미지 `/workspace/dicoco` | **OpenCode가 실행되는 환경 기준** 조사 대상 디렉터리. 로컬에서는 절대 경로로 변환한다. 외부 서버를 사용할 때도 그 서버의 절대 경로를 넣는다. |
 | `OPENCODE_BINARY` | `opencode` | 봇이 실행할 OpenCode 2 실행 파일 경로. 이미지에는 빌드 시점의 공식 최신 v2가 설치된다. |
@@ -126,7 +126,7 @@ Go API 연동은 OpenCode 2.1.4에서 실측 검증했고, 최신 버전의 API 
 
 기존 배포에 필요한 변경:
 
-1. 이미지 빌드는 `AGENT_VARIANT=enabled`이다. 실행 환경에 `AGENT_ENABLED=true`를 설정하고, Vault에 `agent_openrouter_key`를 추가한다. 기존 기능도 사용할 경우 `AGENT_ONLY`는 설정하지 않는다. 에이전트의 채널 제한은 없으며 별도 채널 환경변수나 Secret이 필요 없다.
+1. 이미지 빌드는 `AGENT_VARIANT=enabled`이다. 이미지가 `AGENT_ENABLED=true`를 기본으로 가지므로 GitOps에는 따로 설정하지 않는다. Vault에 `agent_openrouter_key`를 추가한다. 기존 기능도 사용할 경우 `AGENT_ONLY`는 설정하지 않는다. 에이전트의 채널 제한은 없으며 별도 채널 환경변수나 Secret이 필요 없다.
 2. 기존 Discord 토큰 Secret 마운트를 유지한다.
 3. **PVC는 만들지 않는다.** `/data`는 OpenCode가 실행 중 DB·캐시를 쓰는 컨테이너 내부 경로이며, 컨테이너 교체 때 사라져도 된다. 기본 이미지 설정대로라면 별도 마운트가 필요 없다. 배포에서 `readOnlyRootFilesystem: true`를 강제한다면 `/data`를 UID 10001이 쓸 수 있는 `emptyDir`로 제공한다.
 4. 컨테이너 메모리 제한은 현재 `512Mi`이고 CPU 제한은 두지 않는다. 동시 분석은 한 건이지만 512Mi 안에서 항상 완료된다는 보장은 없으므로 450MiB 경고와 OOMKilled 여부를 확인하고, 자주 발생하면 제한을 올린다.
