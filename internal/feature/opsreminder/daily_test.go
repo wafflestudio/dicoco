@@ -28,6 +28,12 @@ func TestMeetingPairUsesDateRatherThanCreatedTime(t *testing.T) {
 }
 
 func TestDailyPipelineRecoversHeadingAndContinuesAfterInvalidCandidate(t *testing.T) {
+	t.Run("operations", func(t *testing.T) { testDailyPipeline(t, "") })
+	t.Run("waffice", func(t *testing.T) { testDailyPipeline(t, wafficeProfile) })
+}
+
+func testDailyPipeline(t *testing.T, profile string) {
+	t.Helper()
 	now := time.Date(2026, 11, 19, 10, 0, 0, 0, time.FixedZone("KST", 9*3600))
 	sourceID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 	sourceBlockID := "cccccccc-cccc-cccc-cccc-cccccccccccc"
@@ -38,6 +44,14 @@ func TestDailyPipelineRecoversHeadingAndContinuesAfterInvalidCandidate(t *testin
 	groupID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
 	taskID := "11111111-1111-1111-1111-111111111111"
 	sourceURL := "https://notion.so/source#" + strings.ReplaceAll(sourceBlockID, "-", "")
+	dateProperty, headingType, sourceSection, targetSection := "Date", "heading_2", "안건", "결론"
+	sourceChannel, reminderChannel := "222222222222222222", "333333333333333333"
+	if profile == wafficeProfile {
+		dateProperty, headingType = "날짜", "heading_1"
+		sourceSection, targetSection = wafficeFollowupHeading, wafficeFollowupHeading
+		sourceChannel, reminderChannel = "555555555555555555", "555555555555555555"
+	}
+	sourceTasks := `{"id":"` + sourceBlockID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"공지 작성 @담당자","mention":{"type":"user","user":{"name":"담당자"}}}],"checked":false}},{"id":"` + invalidCandidateID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"다른 작업"}],"checked":false}}`
 	headingExists := false
 	taskExists := false
 	posted := ""
@@ -51,9 +65,9 @@ func TestDailyPipelineRecoversHeadingAndContinuesAfterInvalidCandidate(t *testin
 		path := req.URL.Path
 		switch {
 		case path == "/v1/data_sources/meetings/query":
-			return response(`{"results":[{"id":"` + sourceID + `","url":"https://notion.so/source","last_edited_time":"2026-11-07T13:10:00Z","properties":{"Date":{"date":{"start":"2026-11-07"}}}},{"id":"` + targetID + `","url":"https://notion.so/next","last_edited_time":"2026-11-12T00:00:00Z","properties":{"Date":{"date":{"start":"2026-11-20"}}}}],"has_more":false}`), nil
+			return response(`{"results":[{"id":"` + sourceID + `","url":"https://notion.so/source","last_edited_time":"2026-11-07T13:10:00Z","properties":{"` + dateProperty + `":{"date":{"start":"2026-11-07"}}}},{"id":"` + targetID + `","url":"https://notion.so/next","last_edited_time":"2026-11-12T00:00:00Z","properties":{"` + dateProperty + `":{"date":{"start":"2026-11-20"}}}}],"has_more":false}`), nil
 		case path == "/v1/blocks/"+targetID+"/children" && req.Method == "GET":
-			blocks := `{"id":"` + conclusionID + `","type":"heading_2","heading_2":{"rich_text":[{"plain_text":"결론"}]}}`
+			blocks := `{"id":"` + conclusionID + `","type":"` + headingType + `","` + headingType + `":{"rich_text":[{"plain_text":"` + targetSection + `"}]}}`
 			if headingExists {
 				blocks += `,{"id":"` + headingID + `","type":"heading_2","has_children":true,"heading_2":{"rich_text":[{"plain_text":"TODO"}],"is_toggleable":true}}`
 			}
@@ -67,9 +81,13 @@ func TestDailyPipelineRecoversHeadingAndContinuesAfterInvalidCandidate(t *testin
 			headingExists = true
 			return response(`{"results":[]}`), nil
 		case path == "/v1/blocks/"+sourceID+"/children":
+			if profile == wafficeProfile {
+				section := `{"id":"section","type":"` + headingType + `","` + headingType + `":{"rich_text":[{"plain_text":"` + sourceSection + `"}]}}`
+				return response(`{"results":[` + section + `,` + sourceTasks + `],"has_more":false}`), nil
+			}
 			return response(`{"results":[{"id":"22222222-2222-2222-2222-222222222222","type":"heading_2","has_children":true,"heading_2":{"rich_text":[{"plain_text":"안건"}]}}],"has_more":false}`), nil
 		case path == "/v1/blocks/22222222-2222-2222-2222-222222222222/children":
-			return response(`{"results":[{"id":"` + sourceBlockID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"공지 작성 @담당자","mention":{"type":"user","user":{"name":"담당자"}}}],"checked":false}},{"id":"` + invalidCandidateID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"다른 작업"}],"checked":false}}],"has_more":false}`), nil
+			return response(`{"results":[` + sourceTasks + `],"has_more":false}`), nil
 		case path == "/v1/blocks/"+headingID+"/children" && req.Method == "GET":
 			if !taskExists {
 				return response(`{"results":[],"has_more":false}`), nil
@@ -89,19 +107,15 @@ func TestDailyPipelineRecoversHeadingAndContinuesAfterInvalidCandidate(t *testin
 			return response(`{"id":"` + sourceBlockID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"공지 작성 @담당자"}],"checked":false}}`), nil
 		case path == "/api/v10/users/@me":
 			return response(`{"id":"999999999999999999"}`), nil
-		case path == "/api/v10/channels/222222222222222222":
-			return response(`{"id":"222222222222222222","guild_id":"444444444444444444"}`), nil
-		case path == "/api/v10/channels/333333333333333333":
-			return response(`{"id":"333333333333333333","guild_id":"444444444444444444"}`), nil
-		case path == "/api/v10/channels/222222222222222222/messages":
-			return response(`[]`), nil
-		case path == "/api/v10/channels/333333333333333333/messages" && req.Method == "GET":
-			if posted == "" {
+		case path == "/api/v10/channels/"+sourceChannel || path == "/api/v10/channels/"+reminderChannel:
+			return response(`{"id":"` + strings.TrimPrefix(path, "/api/v10/channels/") + `","guild_id":"444444444444444444"}`), nil
+		case req.Method == "GET" && (path == "/api/v10/channels/"+sourceChannel+"/messages" || path == "/api/v10/channels/"+reminderChannel+"/messages"):
+			if posted == "" || path != "/api/v10/channels/"+reminderChannel+"/messages" {
 				return response(`[]`), nil
 			}
 			b, _ := json.Marshal([]map[string]any{{"id": "888888888888888888", "content": posted, "timestamp": "2026-11-19T01:00:00Z", "author": map[string]any{"id": "999999999999999999"}}})
 			return response(string(b)), nil
-		case path == "/api/v10/channels/333333333333333333/messages" && req.Method == "POST":
+		case path == "/api/v10/channels/"+reminderChannel+"/messages" && req.Method == "POST":
 			posts++
 			var body struct {
 				Content string `json:"content"`
@@ -149,7 +163,7 @@ func TestDailyPipelineRecoversHeadingAndContinuesAfterInvalidCandidate(t *testin
 			return nil, nil
 		}
 	})
-	cfg := Config{NotionToken: "notion", DiscordToken: "discord", OpenRouterKey: "openrouter", OpenRouterModel: "test", MeetingDataSourceID: "meetings", SourceChannelID: "222222222222222222", ReminderChannelID: "333333333333333333", UserMap: map[string]string{"담당자": "777777777777777777"}, Now: now, Mode: "daily"}
+	cfg := Config{Profile: profile, NotionToken: "notion", DiscordToken: "discord", OpenRouterKey: "openrouter", OpenRouterModel: "test", MeetingDataSourceID: "meetings", SourceChannelID: sourceChannel, ReminderChannelID: reminderChannel, UserMap: map[string]string{"담당자": "777777777777777777"}, Now: now, Mode: "daily"}
 	first, err := runWithAPI(context.Background(), cfg, api)
 	var partial *StageError
 	if !errors.As(err, &partial) || partial.Stage != "partial_completion" || first.ModelFailures != 1 {

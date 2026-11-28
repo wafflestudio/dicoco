@@ -54,12 +54,23 @@ func (b *notionBlock) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+const wafficeFollowupHeading = "3. 다음 회의까지의 To Do"
+
 type notionCollector struct {
+	profile     string
+	members     map[string]string
 	api         *apiClient
 	token       string
 	meetingID   string
 	meetingDate string
 	now         time.Time
+}
+
+func (n notionCollector) dateProperty() string {
+	if n.profile == wafficeProfile {
+		return "날짜"
+	}
+	return "Date"
 }
 
 func (n notionCollector) query(ctx context.Context, id string, filter any) ([]notionPage, error) {
@@ -208,8 +219,8 @@ func (n notionCollector) collect(ctx context.Context) ([]Candidate, error) {
 	}
 	candidates := []Candidate{}
 	meetings, err := n.query(ctx, n.meetingID, map[string]any{"and": []any{
-		map[string]any{"property": "Date", "date": map[string]string{"on_or_after": past}},
-		map[string]any{"property": "Date", "date": map[string]string{"on_or_before": today}},
+		map[string]any{"property": n.dateProperty(), "date": map[string]string{"on_or_after": past}},
+		map[string]any{"property": n.dateProperty(), "date": map[string]string{"on_or_before": today}},
 	}})
 	if err != nil {
 		return nil, fmt.Errorf("Notion meeting query: %w", err)
@@ -224,9 +235,48 @@ func (n notionCollector) collect(ctx context.Context) ([]Candidate, error) {
 			blockByID[block.ID] = block
 		}
 		inAgenda := false
+		wafficeSection := false
+		wafficeOwner := ""
 		for i, b := range blocks {
 			text, keys, checked := blockContent(b)
-			if n.meetingDate != "" {
+			if n.profile == wafficeProfile {
+				if b.ParentID == p.ID && (b.Type == "heading_1" || b.Type == "heading_2") {
+					wafficeSection = b.Type == "heading_1" && text == wafficeFollowupHeading
+					wafficeOwner = ""
+					continue
+				}
+				if !wafficeSection || text == "" {
+					continue
+				}
+				if b.Type == "paragraph" && b.ParentID == p.ID && strings.HasSuffix(text, ":") {
+					// Clear the previous assignee even when the next label is not mapped.
+					wafficeOwner = n.wafficeOwnerLabel(text)
+					continue
+				}
+				if n.wafficeOwnerLabel(text) != "" {
+					continue
+				}
+				if b.Type != "bulleted_list_item" && b.Type != "numbered_list_item" && b.Type != "to_do" {
+					continue
+				}
+				owner := wafficeOwner
+				if parent, ok := blockByID[b.ParentID]; ok {
+					parentText, _, _ := blockContent(parent)
+					owner = n.wafficeOwnerLabel(parentText)
+					// Nested bullets describe the parent action unless the parent is an assignee label.
+					if owner == "" && b.Type != "to_do" {
+						continue
+					}
+				}
+				if j := strings.LastIndex(text, " - "); j >= 0 {
+					if inline := n.wafficeMember(text[j+3:]); inline != "" {
+						owner = inline
+					}
+				}
+				if len(keys) == 0 && owner != "" {
+					keys = []string{owner}
+				}
+			} else if n.meetingDate != "" {
 				if b.ParentID == p.ID && b.Type == "heading_2" {
 					inAgenda = text == "안건" || text == "결론"
 				}
@@ -300,6 +350,11 @@ func (n notionCollector) collect(ctx context.Context) ([]Candidate, error) {
 					}
 				}
 			}
+			// Waffice lists independent actions side by side, so only use their own text and nested details.
+			if n.profile == wafficeProfile {
+				candidates = append(candidates, c)
+				continue
+			}
 			// Nearby meeting text can contain the deadline or explicit owner for a TODO block.
 			for j := max(0, i-2); j <= min(len(blocks)-1, i+2); j++ {
 				if j == i {
@@ -324,5 +379,33 @@ func (n notionCollector) collect(ctx context.Context) ([]Candidate, error) {
 	return candidates, nil
 }
 func cleanPersonName(name string) string {
-	return strings.TrimSpace(strings.TrimPrefix(strings.Split(name, " / ")[0], "@"))
+	return strings.TrimSpace(strings.TrimPrefix(strings.Split(strings.ReplaceAll(name, "\u00ad", ""), " / ")[0], "@"))
+}
+
+// The team uses headings such as "소은:" and explicit suffixes such as " - 소은".
+func (n notionCollector) wafficeOwnerLabel(text string) string {
+	if !strings.HasSuffix(text, ":") {
+		return ""
+	}
+	return n.wafficeMember(strings.TrimSuffix(text, ":"))
+}
+
+func (n notionCollector) wafficeMember(label string) string {
+	label = strings.TrimSuffix(cleanPersonName(label), "님")
+	if n.members[label] != "" {
+		return label
+	}
+	if len([]rune(label)) != 2 {
+		return ""
+	}
+	var match string
+	for name := range n.members {
+		if len([]rune(name)) == 3 && strings.HasSuffix(name, label) {
+			if match != "" {
+				return ""
+			}
+			match = name
+		}
+	}
+	return match
 }

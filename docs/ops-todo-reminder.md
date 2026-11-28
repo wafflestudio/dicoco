@@ -56,3 +56,11 @@ Notion·Discord 조회 실패, 모델 API 호출 실패, 페이지네이션 한�
 4. 읽기 전용 실행과 제한된 실제 동작을 확인한 뒤 CronJob의 `suspend`를 `false`로 바꾼다. 발송 전에 대상 Discord 채널과 멘션 대상도 확인한다.
 
 회의록 데이터 소스 ID, Discord 소스 채널 ID, 발송 채널 ID와 모델 이름은 OCI CronJob의 일반 환경변수다. 이 값들은 인증 시크릿이 아니다. `DISCORD_USER_MAP_JSON`을 지정하지 않으면 저장소의 `members.json`을 사용한다. GitHub Actions의 `OCI_AUTH_TOKEN`, `DEPLOYER_APP_PRIVATE_KEY`는 기존 이미지 배포용 GitHub Secrets이며 새 CronJob의 Vault 항목과 별개다.
+
+## 와피스 팀
+
+`OPS_REMINDER_PROFILE=waffice`는 같은 `daily` 파이프라인에서 와피스 회의록 형식을 읽는다. `NOTION_MEETING_DATA_SOURCE_ID`에는 WAFFICE 회의록 데이터 소스 ID를 사용하고, 회의 선택은 해당 DB의 `날짜` 속성을 기준으로 한다. 새 작업은 `3. 다음 회의까지의 To Do` 아래의 목록에서 읽는다. 사람이 체크한 작업은 건너뛰며, `찬우:`처럼 작업을 묶는 담당자 표기와 Notion 사용자 멘션을 지원한다. 기존 목록 다음에 자동화가 관리하는 `TODO` 토글을 추가한다.
+
+와피스 CronJob의 두 Discord 채널 환경변수는 `team-waffice`를 사용한다. `DISCORD_USER_MAP_JSON`에 와피스 담당자 이름과 Discord 사용자 ID를 주입해야 한다. 이 설정은 OCI Vault의 `dicoco-waffice-reminder`에 `discord_user_map_json` 문자열로 보관한다. 운영팀의 내장 담당자 맵은 와피스에 사용하지 않는다.
+
+두 팀은 각자 다른 회의록 데이터 소스와 Discord 채널을 읽고 매일 오전 10시 KST에 실행한다. 정해진 다음 회의록이 DB에 없으면 해당 팀의 실행은 종료된다. 리마인더와 이월을 시작하려면 다음 회의록 페이지를 만들고 `날짜`를 지정한다.

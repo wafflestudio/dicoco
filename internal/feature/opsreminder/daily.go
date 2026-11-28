@@ -12,7 +12,7 @@ import (
 )
 
 func modelForRun(cfg Config, api *apiClient) openAIClient {
-	ai := openAIClient{api: api, key: cfg.OpenRouterKey, model: cfg.OpenRouterModel, now: cfg.Now, endpoint: "https://openrouter.ai/api/v1/responses"}
+	ai := openAIClient{api: api, key: cfg.OpenRouterKey, model: cfg.OpenRouterModel, now: cfg.Now, profile: cfg.Profile, endpoint: "https://openrouter.ai/api/v1/responses"}
 	if cfg.OpenAIKey != "" {
 		ai.key = cfg.OpenAIKey
 		ai.model = cfg.OpenAIModel
@@ -193,7 +193,7 @@ func syncNextMeeting(ctx context.Context, cfg Config, n notionCollector, d disco
 	ai.mode = "meeting-extract"
 	ai.nextMeetingDate = target.Date
 	for _, c := range candidates {
-		if bySource[c.URL] || c.DoneReaction {
+		if bySource[c.URL] || c.DoneReaction || (cfg.Profile == wafficeProfile && c.Checked) {
 			continue
 		}
 		v, err := dailyVerdict(ctx, ai, c, keys, result)
@@ -475,7 +475,7 @@ func runDailyPipeline(ctx context.Context, cfg Config, api *apiClient) (result R
 			err = &StageError{Stage: "partial_completion", Elapsed: time.Since(started), Err: fmt.Errorf("%d TODO candidates deferred after invalid model output", result.ModelFailures)}
 		}
 	}()
-	n := notionCollector{api: api, token: cfg.NotionToken, meetingID: cfg.MeetingDataSourceID, now: cfg.Now}
+	n := notionCollector{api: api, token: cfg.NotionToken, meetingID: cfg.MeetingDataSourceID, now: cfg.Now, profile: cfg.Profile, members: cfg.UserMap}
 	source, target, err := findMeetingPair(ctx, n, &result)
 	if err != nil {
 		return result, err

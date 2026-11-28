@@ -10,11 +10,13 @@ import (
 )
 
 const defaultDiscordTokenFile = "/var/run/secrets/discord-bot/token"
+const wafficeProfile = "waffice"
 
 //go:embed members.json
 var defaultUserMapJSON []byte
 
 type Config struct {
+	Profile             string
 	NotionToken         string
 	DiscordToken        string
 	OpenRouterKey       string
@@ -33,6 +35,7 @@ type Config struct {
 
 func LoadConfig(now time.Time, dryRun bool) (Config, error) {
 	c := Config{
+		Profile:             strings.TrimSpace(os.Getenv("OPS_REMINDER_PROFILE")),
 		NotionToken:         strings.TrimSpace(os.Getenv("NOTION_TOKEN")),
 		DiscordToken:        strings.TrimSpace(os.Getenv("DISCORD_TOKEN")),
 		OpenRouterKey:       strings.TrimSpace(os.Getenv("OPENROUTER_KEY")),
@@ -43,6 +46,9 @@ func LoadConfig(now time.Time, dryRun bool) (Config, error) {
 		SourceChannelID:     strings.TrimSpace(os.Getenv("DISCORD_SOURCE_CHANNEL_ID")),
 		ReminderChannelID:   strings.TrimSpace(os.Getenv("DISCORD_REMINDER_CHANNEL_ID")),
 		Now:                 now, DryRun: dryRun,
+	}
+	if c.Profile != "" && c.Profile != wafficeProfile {
+		return c, errors.New("unknown OPS_REMINDER_PROFILE")
 	}
 	if c.OpenRouterModel == "" {
 		c.OpenRouterModel = "openai/gpt-4.1-mini"
@@ -75,7 +81,11 @@ func LoadConfig(now time.Time, dryRun bool) (Config, error) {
 		return c, errors.New("OPENROUTER_KEY or OPENAI_API_KEY is required")
 	}
 	mapJSON := defaultUserMapJSON
-	if override := strings.TrimSpace(os.Getenv("DISCORD_USER_MAP_JSON")); override != "" {
+	override := strings.TrimSpace(os.Getenv("DISCORD_USER_MAP_JSON"))
+	if c.Profile == wafficeProfile && override == "" {
+		return c, errors.New("DISCORD_USER_MAP_JSON is required for the waffice profile")
+	}
+	if override != "" {
 		mapJSON = []byte(override)
 	}
 	if err := json.Unmarshal(mapJSON, &c.UserMap); err != nil || len(c.UserMap) == 0 {

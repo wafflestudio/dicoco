@@ -26,8 +26,8 @@ type managedTask struct {
 
 const defaultDeadlineText = "다음 회의 전 (회의록에 데드라인을 명시해주세요)"
 
-func meetingDate(p notionPage) string {
-	if d, ok := p.Properties["Date"]; ok && d.Date != nil {
+func (n notionCollector) pageMeetingDate(p notionPage) string {
+	if d, ok := p.Properties[n.dateProperty()]; ok && d.Date != nil {
 		return trimDate(d.Date.Start)
 	}
 	return ""
@@ -37,8 +37,8 @@ func meetingDate(p notionPage) string {
 func (n notionCollector) meetingPair(ctx context.Context) (*scheduledMeeting, *scheduledMeeting, error) {
 	today := n.now.Format("2006-01-02")
 	pages, err := n.query(ctx, n.meetingID, map[string]any{"and": []any{
-		map[string]any{"property": "Date", "date": map[string]string{"on_or_after": n.now.AddDate(0, 0, -45).Format("2006-01-02")}},
-		map[string]any{"property": "Date", "date": map[string]string{"on_or_before": n.now.AddDate(0, 0, 90).Format("2006-01-02")}},
+		map[string]any{"property": n.dateProperty(), "date": map[string]string{"on_or_after": n.now.AddDate(0, 0, -45).Format("2006-01-02")}},
+		map[string]any{"property": n.dateProperty(), "date": map[string]string{"on_or_before": n.now.AddDate(0, 0, 90).Format("2006-01-02")}},
 	}})
 	if err != nil {
 		return nil, nil, err
@@ -46,7 +46,7 @@ func (n notionCollector) meetingPair(ctx context.Context) (*scheduledMeeting, *s
 	var previous, upcoming *scheduledMeeting
 	counts := map[string]int{}
 	for _, p := range pages {
-		d := meetingDate(p)
+		d := n.pageMeetingDate(p)
 		if d == "" {
 			continue
 		}
@@ -138,11 +138,19 @@ func (n notionCollector) todoHeading(ctx context.Context, p notionPage, create b
 	if err != nil {
 		return "", err
 	}
-	var conclusion, heading string
+	var anchor, heading string
+	inWafficeFollowups := false
 	for _, b := range roots {
 		t, _, _ := blockContent(b)
-		if b.Type == "heading_2" && t == "결론" {
-			conclusion = b.ID
+		if n.profile == wafficeProfile {
+			if b.Type == "heading_1" {
+				inWafficeFollowups = t == wafficeFollowupHeading
+			}
+			if inWafficeFollowups {
+				anchor = b.ID
+			}
+		} else if b.Type == "heading_2" && t == "결론" {
+			anchor = b.ID
 		}
 		if b.Type == "heading_2" && t == "TODO" {
 			if heading != "" {
@@ -157,11 +165,11 @@ func (n notionCollector) todoHeading(ctx context.Context, p notionPage, create b
 	if !create {
 		return "", nil
 	}
-	if conclusion == "" {
-		return "", fmt.Errorf("meeting %s has no conclusion heading", p.ID)
+	if anchor == "" {
+		return "", fmt.Errorf("meeting %s has no TODO insertion section", p.ID)
 	}
 	child := map[string]any{"object": "block", "type": "heading_2", "heading_2": map[string]any{"rich_text": []any{notionText("TODO")}, "is_toggleable": true}}
-	added, appendErr := n.appendChildren(ctx, p.ID, []any{child}, conclusion)
+	added, appendErr := n.appendChildren(ctx, p.ID, []any{child}, anchor)
 	if appendErr == nil && len(added) == 1 && added[0].ID != "" && added[0].Type == "heading_2" {
 		text, _, _ := blockContent(added[0])
 		if text == "TODO" {
