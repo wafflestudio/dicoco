@@ -99,12 +99,10 @@ func reviewPrompt(prURL string) string {
 
 이 요청은 사람이 직접 한 것이 아니라 PR 링크 공유로 자동 시작되었습니다. 최종 답변은 Discord에 게시되지 않고 로그에만 남으므로, 결과는 GitHub에만 남기세요.
 
-1. ` + "`gh pr view URL --json state,isDraft,headRefOid`" + `로 상태를 확인하세요. state가 OPEN이 아니거나 isDraft가 true면 아무것도 게시하지 말고 "skip: 상태"로 끝내세요.
-2. ` + "`gh api --method GET repos/wafflestudio/REPO/pulls/NUMBER/reviews`" + `에서 본문에 ` + "`" + reviewMarker + "`" + `가 있고 commit_id가 현재 headRefOid인 리뷰가 있으면 "skip: 이미 리뷰함"으로 끝내세요.
-3. 이 PR에는 CodeRabbit 등 다른 리뷰 봇도 동작합니다. PR 요약, 변경 설명, 칭찬, 스타일·네이밍·취향 제안은 쓰지 마세요. 실제 버그, 회귀, 보안 문제, 데이터 손실처럼 머지 전에 고쳐야 할 문제만 다루고, 코드와 관련 호출부로 확인하지 못한 추측은 빼세요.
-4. 그런 문제가 없으면 아무것도 게시하지 말고 "no findings"로 끝내세요.
-5. 있으면 ` + "`gh pr review URL --comment --body '...'`" + `로 COMMENT 리뷰를 한 번만 게시하세요. 본문 첫 줄은 ` + "`" + reviewMarker + "`" + `, 이어서 문제마다 ` + "`path:line`" + ` 근거와 무엇이 왜 문제인지, 수정 방향을 1~3문장으로 쓰세요. 문제는 중요한 순서로 최대 3개, 마지막 줄은 "리뷰 커밋: SHA"입니다.
-6. 승인, 변경 요청, 줄 댓글은 하지 마세요. 게시 직전에 headRefOid를 다시 확인하고, 바뀌었으면 새 변경을 확인한 뒤 게시하세요.
-
-마지막 답변은 skip 사유, "no findings", 또는 게시한 리뷰 링크 한 줄만 쓰세요.`
+1. ` + "`gh pr view URL --json state,isDraft,headRefOid`" + `로 상태를 확인하세요. state가 OPEN이 아니거나 isDraft가 true면 다른 행동 없이 바로 종료하세요.
+2. ` + "`gh api --method GET repos/wafflestudio/REPO/pulls/NUMBER/reviews`" + `에서 본문에 ` + "`" + reviewMarker + "`" + `가 있고 commit_id가 현재 headRefOid인 리뷰가 있으면 다른 행동 없이 바로 종료하세요.
+3. 이 PR에는 CodeRabbit 등 다른 리뷰 봇도 동작합니다. PR 요약, 변경 설명, 칭찬, 스타일·네이밍·취향 제안은 하지 마세요. 실제 버그, 회귀, 보안 문제, 데이터 손실처럼 머지 전에 고쳐야 할 문제만 찾고, 코드와 관련 호출부로 확인하지 못한 추측은 빼세요.
+4. 그런 문제를 하나도 찾지 못했으면 GitHub에 아무것도 게시하지 말고 다른 행동 없이 바로 종료하세요. "문제 없음", "LGTM" 같은 리뷰나 댓글도 게시하지 않습니다.
+5. 확인된 문제가 1개 이상일 때만 ` + "`gh pr review URL --comment --body '...'`" + `로 COMMENT 리뷰를 한 번 게시하세요. 본문 첫 줄은 ` + "`" + reviewMarker + "`" + `, 이어서 문제마다 ` + "`path:line`" + ` 근거와 무엇이 왜 문제인지, 수정 방향을 1~3문장으로 쓰세요. 문제는 중요한 순서로 최대 3개, 마지막 줄은 "리뷰 커밋: SHA"입니다.
+6. 승인, 변경 요청, 줄 댓글은 하지 마세요. 게시 직전에 headRefOid를 다시 확인하고, 바뀌었으면 새 변경을 확인한 뒤 게시하세요.`
 }
