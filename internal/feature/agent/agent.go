@@ -74,6 +74,8 @@ type Handler struct {
 	unavailable bool
 	// reviewedAt records when each PR URL was last queued for automatic review.
 	reviewedAt map[string]time.Time
+	// model is the configured model ID shown in automatic review footers.
+	model string
 }
 
 func New(engine Engine) *Handler {

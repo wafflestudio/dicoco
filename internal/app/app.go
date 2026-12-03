@@ -96,6 +96,7 @@ func Run() error {
 			}
 		}
 		agentHandler = agent.New(engine)
+		agentHandler.SetModel(cfg.OpenCodeModel)
 		discordClient.Register(agentHandler)
 	}
 	var scratchHandler *scratch.Handler

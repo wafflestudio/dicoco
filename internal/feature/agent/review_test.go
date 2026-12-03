@@ -37,6 +37,7 @@ func TestQueueReviewDedupAndLimit(t *testing.T) {
 
 func TestMentionsRunBeforeReviewsAndReviewsStaySilent(t *testing.T) {
 	h, d, e := testHandler(t)
+	h.SetModel("test/model")
 	e.started = make(chan string, 8)
 	e.release = make(chan struct{})
 	h.QueueReview("r1", "https://github.com/wafflestudio/dicoco/pull/1")
@@ -67,7 +68,7 @@ func TestMentionsRunBeforeReviewsAndReviewsStaySilent(t *testing.T) {
 	if e.created != 3 || e.sessions[0] == e.sessions[2] {
 		t.Fatalf("each review needs its own session: created=%d sessions=%v", e.created, e.sessions)
 	}
-	if !strings.Contains(e.texts[0], "https://github.com/wafflestudio/dicoco/pull/1") || !strings.Contains(e.texts[0], reviewMarker) {
+	if !strings.Contains(e.texts[0], "https://github.com/wafflestudio/dicoco/pull/1") || !strings.Contains(e.texts[0], reviewMarker) || !strings.Contains(e.texts[0], "모델: test/model") {
 		t.Fatal("review prompt lacks the PR URL or marker")
 	}
 }
@@ -77,7 +78,7 @@ func TestReviewCommandsPassGHGuard(t *testing.T) {
 	for _, args := range [][]string{
 		{"pr", "view", url, "--json", "state,isDraft,headRefOid"},
 		{"api", "--method", "GET", "repos/wafflestudio/dicoco/pulls/1/reviews"},
-		{"pr", "review", url, "--comment", "--body", reviewMarker + "\n- `a.go:1` 문제\n리뷰 커밋: abc"},
+		{"pr", "review", url, "--comment", "--body", reviewMarker + "\n- `a.go:1` 문제\n_참고용 자동 리뷰 · 모델: openrouter/x · 리뷰 커밋: abc_"},
 	} {
 		if _, err := ghguard.Validate(args); err != nil {
 			t.Fatalf("%v: %v", args, err)
