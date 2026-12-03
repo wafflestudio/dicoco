@@ -14,7 +14,7 @@ func TestChannelMentionReadsRecentChannelMessages(t *testing.T) {
 	if len(d.limits) != 1 || d.limits[0] != channelContextLimit {
 		t.Fatalf("channel context limit: %v", d.limits)
 	}
-	if len(h.state.Requests) != 1 || !strings.Contains(h.state.Requests[0].Context, "배포가 왜 실패했지") || d.threads != 1 {
+	if len(h.state.Requests) != 1 || !strings.Contains(h.state.Requests[0].Context, "배포가 왜 실패했지") || h.state.Requests[0].ThreadID != "channel" {
 		t.Fatalf("channel context missing: %+v", h.state.Requests)
 	}
 }
@@ -42,7 +42,7 @@ func TestReplyIncludesReferencedMessage(t *testing.T) {
 	}
 }
 
-func TestVoiceChannelAnswersInPlace(t *testing.T) {
+func TestVoiceChannelContinuesInPlace(t *testing.T) {
 	h, d, e := testHandler(t)
 	d.channels = map[string]*discordgo.Channel{"voice": {ID: "voice", Name: "회의실", Type: discordgo.ChannelTypeGuildVoice, GuildID: "guild"}}
 	d.history = []*discordgo.Message{{ID: "1", Content: "earlier", Author: &discordgo.User{ID: "human"}}}
@@ -52,8 +52,8 @@ func TestVoiceChannelAnswersInPlace(t *testing.T) {
 		{ID: "2", Content: "<@bot> first", Author: &discordgo.User{ID: "author"}},
 	}
 	h.handle(d, "bot", event("4", "voice", "guild", "<@bot> again", true))
-	if d.threads != 0 || len(h.state.Requests) != 2 {
-		t.Fatalf("voice chat must not start threads: threads=%d requests=%d", d.threads, len(h.state.Requests))
+	if len(h.state.Requests) != 2 {
+		t.Fatalf("voice requests: %+v", h.state.Requests)
 	}
 	for _, r := range h.state.Requests {
 		if r.ThreadID != "voice" || r.Location != (Location{Kind: "channel", Channel: "회의실"}) {

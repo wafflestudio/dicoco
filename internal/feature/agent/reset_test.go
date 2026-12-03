@@ -78,7 +78,7 @@ func TestNewIsOrderedAfterRunningRequest(t *testing.T) {
 	}
 }
 
-func TestNewRequiresMentionAndStartsThreadFromChannel(t *testing.T) {
+func TestNewRequiresMentionAndResetsChannel(t *testing.T) {
 	h, d, _ := testHandler(t)
 	h.handle(d, "bot", event("1", "channel", "guild", "/new", false))
 	h.handle(d, "bot", event("2", "dm", "", "/new", false))
@@ -86,7 +86,7 @@ func TestNewRequiresMentionAndStartsThreadFromChannel(t *testing.T) {
 		t.Fatal("untagged reset was accepted")
 	}
 	h.handle(d, "bot", event("3", "channel", "guild", "<@bot> /new", true))
-	if d.threads != 1 || len(h.state.Requests) != 1 || h.state.Requests[0].ThreadID != "thread-3" || !h.state.Requests[0].Reset {
-		t.Fatal("channel /new must create its own fresh thread")
+	if len(h.state.Requests) != 1 || h.state.Requests[0].ThreadID != "channel" || !h.state.Requests[0].Reset {
+		t.Fatal("channel /new must reset that channel's conversation")
 	}
 }

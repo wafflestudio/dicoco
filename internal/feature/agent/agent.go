@@ -22,7 +22,6 @@ type discordAPI interface {
 	Channel(string, ...discordgo.RequestOption) (*discordgo.Channel, error)
 	ChannelMessage(string, string, ...discordgo.RequestOption) (*discordgo.Message, error)
 	ChannelMessages(string, int, string, string, string, ...discordgo.RequestOption) ([]*discordgo.Message, error)
-	MessageThreadStart(string, string, string, int, ...discordgo.RequestOption) (*discordgo.Channel, error)
 	MessageReactionAdd(string, string, string, ...discordgo.RequestOption) error
 	ChannelTyping(string, ...discordgo.RequestOption) error
 	ChannelMessageSendComplex(string, *discordgo.MessageSend, ...discordgo.RequestOption) (*discordgo.Message, error)
@@ -96,7 +95,6 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 	isThread := followup
 	var parentID string
 	var location Location
-	var channelType discordgo.ChannelType
 	mentioned := false
 	for _, user := range m.Mentions {
 		if user != nil && user.ID == botID {
@@ -132,7 +130,6 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 			return
 		}
 		isThread = channel.IsThread()
-		channelType = channel.Type
 		parentID = channel.ParentID
 		location = Location{Kind: "channel", Channel: channel.Name}
 		if isThread {
@@ -166,14 +163,14 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 		return
 	}
 	text := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(m.Content, "<@"+botID+">", ""), "<@!"+botID+">", ""))
-	// Channels without thread support (voice and stage chat) are answered in
-	// place and keep their conversation keyed by the channel itself.
-	inline := (followup && conversation.Location.Kind == "channel") || (!followup && !isThread && !supportsThreads(channelType))
+	// Requests are answered where they were made. Outside threads, the
+	// conversation is keyed by the channel itself (text, voice, or stage chat).
+	inChannel := (followup && conversation.Location.Kind == "channel") || (!followup && !isThread)
 	threadID := m.ChannelID
 	var priorContext string
 	if text != "/new" {
 		limit := channelContextLimit
-		if isThread && !inline {
+		if !inChannel {
 			limit = threadContextLimit
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -217,24 +214,6 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 			return
 		}
 		text = mentionOnlyRequest
-	}
-	if !followup && !isThread && !inline {
-		name := threadName(text)
-		if text == mentionOnlyRequest {
-			name = threadName("앞선 대화 이어서")
-		}
-		thread, err := s.MessageThreadStart(m.ChannelID, m.ID, name, 1440)
-		if err != nil {
-			log.Printf("[agent] create thread: %v", err)
-			h.send(s, m.ChannelID, "작업 스레드를 만들지 못했어요. 이 채널에서 스레드를 만들 수 있는지, 봇에 스레드 생성 권한이 있는지 확인해 주세요.")
-			return
-		}
-		threadID = thread.ID
-		location.Kind = "thread"
-		location.Thread = thread.Name
-		if location.Thread == "" {
-			location.Thread = name
-		}
 	}
 	if !followup {
 		conversation = Conversation{GuildID: m.GuildID, Location: location}
@@ -298,7 +277,7 @@ func (h *Handler) process(ctx context.Context, s discordAPI, r Request) bool {
 		// /new. They must not import history from before this reset boundary.
 		h.state.Threads[r.ThreadID] = conversation
 		h.mu.Unlock()
-		if err := h.send(s, r.ThreadID, "새 대화를 시작했어요."); err != nil {
+		if err := h.reply(s, r.ThreadID, r.ID, "새 대화를 시작했어요."); err != nil {
 			h.setStatus(r.ID, "delivery_failed")
 		} else {
 			h.setStatus(r.ID, "completed")
@@ -341,15 +320,15 @@ func (h *Handler) process(ctx context.Context, s discordAPI, r Request) bool {
 			stop()
 			if stopErr != nil {
 				log.Printf("[agent] interrupt failed: %v", stopErr)
-				h.send(s, r.ThreadID, "분석에 실패했고 OpenCode 작업의 중단 여부도 확인하지 못했어요. 추가 실행을 멈춥니다. 연결 확인 후 봇을 재시작해 주세요.")
+				h.reply(s, r.ThreadID, r.ID, "분석에 실패했고 OpenCode 작업의 중단 여부도 확인하지 못했어요. 추가 실행을 멈춥니다. 연결 확인 후 봇을 재시작해 주세요.")
 				return false
 			}
 		}
-		h.send(s, r.ThreadID, "오류가 발생해 분석을 완료하지 못했어요. 잠시 후 다시 요청해 주세요.")
+		h.reply(s, r.ThreadID, r.ID, "오류가 발생해 분석을 완료하지 못했어요. 잠시 후 다시 요청해 주세요.")
 		h.setStatus(r.ID, "failed")
 		return ctx.Err() == nil
 	}
-	if err := h.send(s, r.ThreadID, answer); err != nil {
+	if err := h.reply(s, r.ThreadID, r.ID, answer); err != nil {
 		log.Printf("[agent] deliver request %s: %v", r.ID, err)
 		h.setStatus(r.ID, "delivery_failed")
 		return true
@@ -458,8 +437,20 @@ func threadContext(messages []*discordgo.Message) string {
 }
 
 func (h *Handler) send(s discordAPI, channelID, text string) error {
-	for _, part := range splitMessage(text) {
-		if _, err := s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{Content: part, AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}}); err != nil {
+	return h.reply(s, channelID, "", text)
+}
+
+// reply answers as a Discord reply to the request message so the answer stays
+// attached to its question in a busy channel. A deleted request still gets the
+// answer as a plain message.
+func (h *Handler) reply(s discordAPI, channelID, messageID, text string) error {
+	for i, part := range splitMessage(text) {
+		message := &discordgo.MessageSend{Content: part, AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}}
+		if i == 0 && messageID != "" {
+			failIfNotExists := false
+			message.Reference = &discordgo.MessageReference{MessageID: messageID, ChannelID: channelID, FailIfNotExists: &failIfNotExists}
+		}
+		if _, err := s.ChannelMessageSendComplex(channelID, message); err != nil {
 			log.Printf("[agent] Discord send: %v", err)
 			return err
 		}
@@ -468,17 +459,12 @@ func (h *Handler) send(s discordAPI, channelID, text string) error {
 }
 
 const (
-	// Busy channels mix topics, so they get a shorter window than threads.
+	// Channels mix topics, so they get a shorter window than threads.
 	channelContextLimit = 10
 	threadContextLimit  = 20
 )
 
 const mentionOnlyRequest = "(멘션만 하고 요청 내용은 적지 않았습니다. 위 대화에서 의도를 파악해 필요한 일을 하고, 의도가 불분명하면 짧게 되물어 주세요.)"
-
-// Discord starts threads from messages only in text and announcement channels.
-func supportsThreads(t discordgo.ChannelType) bool {
-	return t == discordgo.ChannelTypeGuildText || t == discordgo.ChannelTypeGuildNews
-}
 
 // appendMissing adds an older message unless the window already contains it.
 func appendMissing(messages []*discordgo.Message, extra *discordgo.Message) []*discordgo.Message {
@@ -491,14 +477,6 @@ func appendMissing(messages []*discordgo.Message, extra *discordgo.Message) []*d
 }
 
 const dmNotice = "DM에서는 에이전트를 사용할 수 없어요. 서버 채널에서 봇을 멘션해 주세요."
-
-func threadName(text string) string {
-	text = strings.Join(strings.Fields(text), " ")
-	if r := []rune(text); len(r) > 70 {
-		text = string(r[:70])
-	}
-	return "조사 · " + text
-}
 
 // Discord limits message content in UTF-16 code units. Leave room and preserve UTF-8.
 func splitMessage(text string) []string {

@@ -15,8 +15,8 @@ import (
 
 type fakeDiscord struct {
 	mu          sync.Mutex
-	threads     int
 	sent        []string
+	replies     []string
 	channels    map[string]*discordgo.Channel
 	history     []*discordgo.Message
 	root        *discordgo.Message
@@ -39,12 +39,6 @@ func (d *fakeDiscord) ChannelMessage(channel, id string, opts ...discordgo.Reque
 	return d.root, nil
 }
 
-func (d *fakeDiscord) MessageThreadStart(channel, id, name string, duration int, opts ...discordgo.RequestOption) (*discordgo.Channel, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.threads++
-	return &discordgo.Channel{ID: "thread-" + id}, nil
-}
 func (d *fakeDiscord) ChannelMessageSendComplex(channel string, m *discordgo.MessageSend, opts ...discordgo.RequestOption) (*discordgo.Message, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -52,6 +46,9 @@ func (d *fakeDiscord) ChannelMessageSendComplex(channel string, m *discordgo.Mes
 		return nil, errors.New("bot responses must not ping users")
 	}
 	d.sent = append(d.sent, channel+":"+m.Content)
+	if m.Reference != nil {
+		d.replies = append(d.replies, m.Reference.MessageID)
+	}
 	return &discordgo.Message{}, nil
 }
 
@@ -161,10 +158,10 @@ func TestMentionsRoutingAndDedup(t *testing.T) {
 	request := event("5", "channel", "guild", "<@bot> explain code", true)
 	h.handle(d, "bot", request)
 	h.handle(d, "bot", request)
-	h.handle(d, "bot", event("ignored-chat", "thread-5", "guild", "ordinary followup chat", false))
-	h.handle(d, "bot", event("6", "thread-5", "guild", "<@bot> also check tests", true))
-	if d.threads != 1 || len(h.state.Requests) != 2 {
-		t.Fatalf("threads=%d requests=%d", d.threads, len(h.state.Requests))
+	h.handle(d, "bot", event("ignored-chat", "channel", "guild", "ordinary followup chat", false))
+	h.handle(d, "bot", event("6", "channel", "guild", "<@bot> also check tests", true))
+	if len(h.state.Requests) != 2 || h.state.Requests[1].ThreadID != "channel" {
+		t.Fatalf("requests=%+v", h.state.Requests)
 	}
 	if h.state.Requests[0].Text != "explain code" || h.state.Requests[1].AuthorID != "author" {
 		t.Fatal("lost request text or identity")
@@ -197,8 +194,8 @@ func TestSequentialFollowupsAndSessions(t *testing.T) {
 	e.started = make(chan string, 4)
 	e.release = make(chan struct{}, 4)
 	h.handle(d, "bot", event("first", "channel", "guild", "<@bot> question", true))
-	h.handle(d, "bot", event("followup", "thread-first", "guild", "<@bot> follow up", true))
-	h.handle(d, "bot", event("other", "another-channel", "guild", "<@bot> separate thread", true))
+	h.handle(d, "bot", event("followup", "channel", "guild", "<@bot> follow up", true))
+	h.handle(d, "bot", event("other", "another-channel", "guild", "<@bot> separate channel", true))
 	runWorker(t, h)
 	for _, id := range []string{"first", "followup", "other"} {
 		select {
@@ -222,8 +219,8 @@ func TestSequentialFollowupsAndSessions(t *testing.T) {
 	if e.created != 2 || e.sessions[0] != e.sessions[1] || e.sessions[0] == e.sessions[2] {
 		t.Fatalf("session isolation: %v", e.sessions)
 	}
-	if d.threads != 2 {
-		t.Fatal("expected two server threads")
+	if strings.Join(d.replies, ",") != "first,followup,other" {
+		t.Fatalf("answers must reply to their requests: %v", d.replies)
 	}
 	if !strings.Contains(e.texts[0], "author") {
 		t.Fatal("missing author")
@@ -241,7 +238,7 @@ func TestMentionInExistingThreadAndFreshStart(t *testing.T) {
 	h.handle(d, "bot", event("ignored", "foreign", "guild", "<@bot> ignored", true))
 	h.handle(d, "bot", event("initial", "existing", "guild", "<@bot> investigate", true))
 	h.handle(d, "bot", event("followup", "existing", "guild", "<@bot> check tests too", true))
-	if len(h.state.Requests) != 2 || d.threads != 0 {
+	if len(h.state.Requests) != 2 || h.state.Requests[0].ThreadID != "existing" {
 		t.Fatal("existing thread under any parent should be reused; mismatched guild must be rejected")
 	}
 	if d.rootChannel != "other" {
@@ -314,7 +311,7 @@ func TestPromptIncludesInvocationLocation(t *testing.T) {
 	h.handle(d, "bot", event("2", "existing", "guild", "<@bot> check", true))
 	h.handle(d, "bot", event("3", "existing", "guild", "<@bot> again", true))
 	want := map[string]Location{
-		"1": {Kind: "thread", Channel: "general", Thread: "조사 · look"},
+		"1": {Kind: "channel", Channel: "general"},
 		"2": {Kind: "thread", Channel: "dev", Thread: "배포 논의"},
 		"3": {Kind: "thread", Channel: "dev", Thread: "배포 논의"},
 	}
@@ -327,7 +324,7 @@ func TestPromptIncludesInvocationLocation(t *testing.T) {
 	awaitStatus(t, h, "3", "completed")
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if len(e.texts) == 0 || !strings.Contains(e.texts[0], `현재 요청의 Discord 위치: {"kind":"thread","channel":"general","thread":"조사 · look"}`) {
+	if len(e.texts) == 0 || !strings.Contains(e.texts[0], `현재 요청의 Discord 위치: {"kind":"channel","channel":"general"}`) {
 		t.Fatalf("prompt missing location: %q", e.texts)
 	}
 }
