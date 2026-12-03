@@ -17,6 +17,13 @@ const (
 	reviewMarker = "<!-- dicoco-auto-review -->"
 )
 
+// SetModel names the model in automatic review footers. Empty omits it.
+func (h *Handler) SetModel(model string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.model = model
+}
+
 // QueueReview queues an automatic GitHub-only review of a wafflestudio PR URL
 // shared in Discord. id must be unique per shared URL (for example, the Discord
 // message ID plus an index). Mention requests always run before queued reviews.
@@ -64,12 +71,15 @@ func (h *Handler) QueueReview(id, prURL string) bool {
 // processReview runs one automatic review in a fresh session. The agent posts
 // to GitHub itself; its final answer is only logged, never sent to Discord.
 func (h *Handler) processReview(ctx context.Context, r Request) bool {
+	h.mu.Lock()
+	model := h.model
+	h.mu.Unlock()
 	workCtx, cancel := context.WithTimeout(ctx, h.timeout)
 	defer cancel()
 	sessionID, err := h.engine.Create(workCtx, "PR review "+r.Review)
 	var answer string
 	if err == nil {
-		answer, err = h.engine.Ask(workCtx, sessionID, r.ID, reviewPrompt(r.Review))
+		answer, err = h.engine.Ask(workCtx, sessionID, r.ID, reviewPrompt(r.Review, model))
 	}
 	if err != nil {
 		log.Printf("[agent] automatic review %s of %s failed: %v", r.ID, r.Review, err)
@@ -94,7 +104,11 @@ func (h *Handler) processReview(ctx context.Context, r Request) bool {
 	return true
 }
 
-func reviewPrompt(prURL string) string {
+func reviewPrompt(prURL, model string) string {
+	footer := "_참고용 자동 리뷰 · 리뷰 커밋: SHA_"
+	if model != "" {
+		footer = "_참고용 자동 리뷰 · 모델: " + model + " · 리뷰 커밋: SHA_"
+	}
 	return "[Automatic PR review] Review the PR shared in Discord: " + prURL + `
 
 No person requested this; sharing the link started it. Your final answer is only logged, never posted to Discord, so leave results on GitHub only. Write anything you post to GitHub in Korean.
@@ -103,6 +117,6 @@ No person requested this; sharing the link started it. Your final answer is only
 2. In ` + "`gh api --method GET repos/wafflestudio/REPO/pulls/NUMBER/reviews`" + `, if a review body contains ` + "`" + reviewMarker + "`" + ` and its commit_id equals the current headRefOid, stop immediately without doing anything else.
 3. CodeRabbit and other review bots also run on this PR. Do not summarize or describe the PR, praise it, or suggest style, naming or preference changes. Look only for issues that must be fixed before merge, such as real bugs, regressions, security problems or data loss. Drop any suspicion you could not confirm from the code and its callers.
 4. If you found no such issue, post nothing to GitHub and stop immediately without doing anything else. Never post "no issues", "LGTM" or similar reviews or comments.
-5. Only when at least one confirmed issue exists, post one COMMENT review with ` + "`gh pr review URL --comment --body '...'`" + `. The first line of the body is ` + "`" + reviewMarker + "`" + `. Then, for each issue, give ` + "`path:line`" + ` evidence, what is wrong and why, and a fix direction in 1-3 sentences. List at most 3 issues, most important first. The last line is "리뷰 커밋: SHA".
+5. Only when at least one confirmed issue exists, post one COMMENT review with ` + "`gh pr review URL --comment --body '...'`" + `. The first line of the body is ` + "`" + reviewMarker + "`" + `. Then, for each issue, give ` + "`path:line`" + ` evidence, what is wrong and why, and a fix direction in 1-3 sentences. List at most 3 issues, most important first. The last line is exactly "` + footer + `" with SHA replaced by the reviewed head SHA.
 6. Do not approve, request changes or leave line comments. Recheck headRefOid right before posting; if it changed, review the new changes before posting.`
 }
