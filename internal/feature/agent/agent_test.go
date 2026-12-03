@@ -21,6 +21,7 @@ type fakeDiscord struct {
 	history     []*discordgo.Message
 	root        *discordgo.Message
 	rootChannel string
+	limits      []int
 }
 
 func (d *fakeDiscord) Channel(id string, opts ...discordgo.RequestOption) (*discordgo.Channel, error) {
@@ -30,6 +31,7 @@ func (d *fakeDiscord) Channel(id string, opts ...discordgo.RequestOption) (*disc
 	return &discordgo.Channel{ID: id, Type: discordgo.ChannelTypeGuildText, GuildID: "guild"}, nil
 }
 func (d *fakeDiscord) ChannelMessages(id string, limit int, before, after, around string, opts ...discordgo.RequestOption) ([]*discordgo.Message, error) {
+	d.limits = append(d.limits, limit)
 	return d.history, nil
 }
 func (d *fakeDiscord) ChannelMessage(channel, id string, opts ...discordgo.RequestOption) (*discordgo.Message, error) {

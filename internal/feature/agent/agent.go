@@ -96,6 +96,7 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 	isThread := followup
 	var parentID string
 	var location Location
+	var channelType discordgo.ChannelType
 	mentioned := false
 	for _, user := range m.Mentions {
 		if user != nil && user.ID == botID {
@@ -131,6 +132,7 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 			return
 		}
 		isThread = channel.IsThread()
+		channelType = channel.Type
 		parentID = channel.ParentID
 		location = Location{Kind: "channel", Channel: channel.Name}
 		if isThread {
@@ -153,11 +155,6 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 		h.send(s, m.ChannelID, "에이전트 대기열이 중단된 상태예요. 봇 로그를 확인하고 재시작해 주세요.")
 		return
 	}
-	text := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(m.Content, "<@"+botID+">", ""), "<@!"+botID+">", ""))
-	if text == "" {
-		h.send(s, m.ChannelID, "조사할 내용을 멘션 뒤에 적어 주세요. 지금은 텍스트 요청을 받습니다.")
-		return
-	}
 	pending := 0
 	for _, r := range h.state.Requests {
 		if r.Status == "queued" || r.Status == "running" {
@@ -168,32 +165,31 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 		h.send(s, m.ChannelID, "대기 요청이 가득 찼어요. 잠시 후 다시 요청해 주세요.")
 		return
 	}
+	text := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(m.Content, "<@"+botID+">", ""), "<@!"+botID+">", ""))
+	// Channels without thread support (voice and stage chat) are answered in
+	// place and keep their conversation keyed by the channel itself.
+	inline := (followup && conversation.Location.Kind == "channel") || (!followup && !isThread && !supportsThreads(channelType))
 	threadID := m.ChannelID
 	var priorContext string
-	if isThread && text != "/new" {
+	if text != "/new" {
+		limit := channelContextLimit
+		if isThread && !inline {
+			limit = threadContextLimit
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		messages, err := s.ChannelMessages(m.ChannelID, 20, m.ID, "", "", discordgo.WithContext(ctx))
+		messages, err := s.ChannelMessages(m.ChannelID, limit, m.ID, "", "", discordgo.WithContext(ctx))
 		if err != nil {
 			cancel()
-			log.Printf("[agent] read thread context for request %s: %v", m.ID, err)
-			h.send(s, m.ChannelID, "오류가 발생해 스레드의 대화를 확인하지 못했어요. 잠시 후 다시 요청해 주세요.")
+			log.Printf("[agent] read conversation context for request %s: %v", m.ID, err)
+			h.send(s, m.ChannelID, "오류가 발생해 앞선 대화를 확인하지 못했어요. 잠시 후 다시 요청해 주세요.")
 			return
 		}
 		// Message-created threads share their ID with the parent message. That
 		// original post may contain the PR link and is not always in thread history.
-		if !followup {
+		if isThread && !followup {
 			root, rootErr := s.ChannelMessage(parentID, m.ChannelID, discordgo.WithContext(ctx))
 			if rootErr == nil && root != nil && root.Content != "" {
-				found := false
-				for _, prior := range messages {
-					if prior != nil && prior.ID == root.ID {
-						found = true
-						break
-					}
-				}
-				if !found {
-					messages = append(messages, root)
-				}
+				messages = appendMissing(messages, root)
 			}
 		}
 		cancel()
@@ -209,20 +205,35 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 			}
 			messages = recent
 		}
+		// A reply names the message it is about, even when it is outside the window.
+		if m.ReferencedMessage != nil && m.ReferencedMessage.Content != "" {
+			messages = appendMissing(messages, m.ReferencedMessage)
+		}
 		priorContext = threadContext(messages)
 	}
-	if !followup && !isThread {
-		thread, err := s.MessageThreadStart(m.ChannelID, m.ID, threadName(text), 1440)
+	if text == "" {
+		if priorContext == "" {
+			h.send(s, m.ChannelID, "조사할 내용을 멘션 뒤에 적어 주세요. 지금은 텍스트 요청을 받습니다.")
+			return
+		}
+		text = mentionOnlyRequest
+	}
+	if !followup && !isThread && !inline {
+		name := threadName(text)
+		if text == mentionOnlyRequest {
+			name = threadName("앞선 대화 이어서")
+		}
+		thread, err := s.MessageThreadStart(m.ChannelID, m.ID, name, 1440)
 		if err != nil {
 			log.Printf("[agent] create thread: %v", err)
-			h.send(s, m.ChannelID, "작업 스레드를 만들지 못했어요. 봇의 스레드 생성 권한을 확인해 주세요.")
+			h.send(s, m.ChannelID, "작업 스레드를 만들지 못했어요. 이 채널에서 스레드를 만들 수 있는지, 봇에 스레드 생성 권한이 있는지 확인해 주세요.")
 			return
 		}
 		threadID = thread.ID
 		location.Kind = "thread"
 		location.Thread = thread.Name
 		if location.Thread == "" {
-			location.Thread = threadName(text)
+			location.Thread = name
 		}
 	}
 	if !followup {
@@ -443,7 +454,7 @@ func threadContext(messages []*discordgo.Message) string {
 		return ""
 	}
 	data, _ := json.Marshal(entries)
-	return "스레드의 최근 대화입니다. 참고 문맥으로만 사용하고, 아래 현재 요청에 답하세요.\n" + string(data) + "\n\n"
+	return "최근 대화입니다. 참고 문맥으로만 사용하고, 아래 현재 요청에 답하세요.\n" + string(data) + "\n\n"
 }
 
 func (h *Handler) send(s discordAPI, channelID, text string) error {
@@ -454,6 +465,29 @@ func (h *Handler) send(s discordAPI, channelID, text string) error {
 		}
 	}
 	return nil
+}
+
+const (
+	// Busy channels mix topics, so they get a shorter window than threads.
+	channelContextLimit = 10
+	threadContextLimit  = 20
+)
+
+const mentionOnlyRequest = "(멘션만 하고 요청 내용은 적지 않았습니다. 위 대화에서 의도를 파악해 필요한 일을 하고, 의도가 불분명하면 짧게 되물어 주세요.)"
+
+// Discord starts threads from messages only in text and announcement channels.
+func supportsThreads(t discordgo.ChannelType) bool {
+	return t == discordgo.ChannelTypeGuildText || t == discordgo.ChannelTypeGuildNews
+}
+
+// appendMissing adds an older message unless the window already contains it.
+func appendMissing(messages []*discordgo.Message, extra *discordgo.Message) []*discordgo.Message {
+	for _, m := range messages {
+		if m != nil && m.ID == extra.ID {
+			return messages
+		}
+	}
+	return append(messages, extra)
 }
 
 const dmNotice = "DM에서는 에이전트를 사용할 수 없어요. 서버 채널에서 봇을 멘션해 주세요."
