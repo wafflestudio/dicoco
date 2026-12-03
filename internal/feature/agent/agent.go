@@ -53,7 +53,9 @@ type Request struct {
 	Context    string   `json:"context"`
 	Location   Location `json:"location"`
 	Reset      bool     `json:"reset,omitempty"`
-	Status     string   `json:"status"`
+	// Review is the PR URL of an automatic review; such requests have no Discord thread.
+	Review string `json:"review,omitempty"`
+	Status string `json:"status"`
 }
 
 type state struct {
@@ -70,11 +72,14 @@ type Handler struct {
 	timeout     time.Duration
 	now         func() time.Time
 	unavailable bool
+	// reviewedAt records when each PR URL was last queued for automatic review.
+	reviewedAt map[string]time.Time
 }
 
 func New(engine Engine) *Handler {
 	h := &Handler{engine: engine, wake: make(chan struct{}, 1), timeout: 10 * time.Minute, now: time.Now}
 	h.state.Threads = make(map[string]Conversation)
+	h.reviewedAt = make(map[string]time.Time)
 	return h
 }
 
@@ -265,20 +270,26 @@ func (h *Handler) Run(ctx context.Context) {
 	}
 }
 
+// next prefers mention requests so automatic reviews never delay people.
 func (h *Handler) next() (Request, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for i := range h.state.Requests {
-		if h.state.Requests[i].Status != "queued" {
-			continue
+	for _, review := range []bool{false, true} {
+		for i := range h.state.Requests {
+			if h.state.Requests[i].Status != "queued" || (h.state.Requests[i].Review != "") != review {
+				continue
+			}
+			h.state.Requests[i].Status = "running"
+			return h.state.Requests[i], true
 		}
-		h.state.Requests[i].Status = "running"
-		return h.state.Requests[i], true
 	}
 	return Request{}, false
 }
 
 func (h *Handler) process(ctx context.Context, s discordAPI, r Request) bool {
+	if r.Review != "" {
+		return h.processReview(ctx, r)
+	}
 	// Measure idleness from the answer, not the question, so a long analysis
 	// does not expire its own conversation.
 	defer h.touch(r.ThreadID)

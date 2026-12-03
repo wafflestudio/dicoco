@@ -108,7 +108,12 @@ func Run() error {
 		discordClient.Register(notionHandler)
 
 		discordClient.Register(onreaction.New())
-		discordClient.Register(githubpr.New())
+		// A nil *agent.Handler must not become a non-nil interface.
+		var reviewer githubpr.Reviewer
+		if agentHandler != nil {
+			reviewer = agentHandler
+		}
+		discordClient.Register(githubpr.New(reviewer))
 		discordClient.Register(tada.New())
 		scratchHandler = scratch.New()
 		discordClient.Register(scratchHandler)
