@@ -31,7 +31,9 @@ type Conversation struct {
 	GuildID          string `json:"guild_id"`
 	SessionID        string `json:"session_id"`
 	ContextMessageID string
-	Location         Location `json:"location"`
+	// LastActive is when a request was last admitted or answered.
+	LastActive time.Time `json:"last_active"`
+	Location   Location  `json:"location"`
 }
 
 // Location names the server channel and thread where the agent was invoked. Names are a snapshot from the
@@ -66,11 +68,12 @@ type Handler struct {
 	state       state
 	wake        chan struct{}
 	timeout     time.Duration
+	now         func() time.Time
 	unavailable bool
 }
 
 func New(engine Engine) *Handler {
-	h := &Handler{engine: engine, wake: make(chan struct{}, 1), timeout: 10 * time.Minute}
+	h := &Handler{engine: engine, wake: make(chan struct{}, 1), timeout: 10 * time.Minute, now: time.Now}
 	h.state.Threads = make(map[string]Conversation)
 	return h
 }
@@ -92,6 +95,12 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	conversation, followup := h.state.Threads[m.ChannelID]
+	// A channel hosts unrelated topics over time, so a quiet channel starts a
+	// fresh session instead of making people remember /new. Threads keep theirs.
+	if followup && conversation.Location.Kind == "channel" && h.now().Sub(conversation.LastActive) > channelIdleReset {
+		delete(h.state.Threads, m.ChannelID)
+		conversation, followup = Conversation{}, false
+	}
 	isThread := followup
 	var parentID string
 	var location Location
@@ -219,6 +228,7 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 		conversation = Conversation{GuildID: m.GuildID, Location: location}
 	}
 	conversation.ContextMessageID = m.ID
+	conversation.LastActive = h.now()
 	h.state.Threads[threadID] = conversation
 	h.state.Requests = append(h.state.Requests, Request{ID: m.ID, ThreadID: threadID, AuthorID: m.Author.ID, AuthorName: m.Author.Username, Text: text, Context: priorContext, Location: conversation.Location, Reset: text == "/new", Status: "queued"})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -269,6 +279,9 @@ func (h *Handler) next() (Request, bool) {
 }
 
 func (h *Handler) process(ctx context.Context, s discordAPI, r Request) bool {
+	// Measure idleness from the answer, not the question, so a long analysis
+	// does not expire its own conversation.
+	defer h.touch(r.ThreadID)
 	if r.Reset {
 		h.mu.Lock()
 		conversation := h.state.Threads[r.ThreadID]
@@ -383,6 +396,15 @@ func snowflakeAfter(id, previous string) bool {
 	return id > previous
 }
 
+func (h *Handler) touch(threadID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if conversation, ok := h.state.Threads[threadID]; ok {
+		conversation.LastActive = h.now()
+		h.state.Threads[threadID] = conversation
+	}
+}
+
 func (h *Handler) setStatus(id, status string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -462,6 +484,8 @@ const (
 	// Channels mix topics, so they get a shorter window than threads.
 	channelContextLimit = 10
 	threadContextLimit  = 20
+	// channelIdleReset starts a new channel conversation after this much quiet.
+	channelIdleReset = 30 * time.Minute
 )
 
 const mentionOnlyRequest = "(멘션만 하고 요청 내용은 적지 않았습니다. 위 대화에서 의도를 파악해 필요한 일을 하고, 의도가 불분명하면 짧게 되물어 주세요.)"

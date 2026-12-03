@@ -3,6 +3,7 @@ package agent
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -72,5 +73,42 @@ func TestVoiceChannelContinuesInPlace(t *testing.T) {
 	}
 	if !strings.HasPrefix(d.sent[len(d.sent)-1], "voice:") {
 		t.Fatalf("answer must go to the voice chat: %v", d.sent)
+	}
+}
+
+func TestQuietChannelStartsFreshSession(t *testing.T) {
+	h, d, e := testHandler(t)
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return now }
+	d.channels = map[string]*discordgo.Channel{"existing": {ID: "existing", Type: discordgo.ChannelTypeGuildPublicThread, ParentID: "channel", GuildID: "guild"}}
+	runWorker(t, h)
+	advance := func(d time.Duration) {
+		// The worker reads the clock under h.mu after marking a request done.
+		h.mu.Lock()
+		now = now.Add(d)
+		h.mu.Unlock()
+	}
+	ask := func(id, channel string) {
+		t.Helper()
+		h.handle(d, "bot", event(id, channel, "guild", "<@bot> question", true))
+		awaitStatus(t, h, id, "completed")
+	}
+	ask("1", "channel")
+	ask("2", "existing")
+	advance(29 * time.Minute)
+	ask("3", "channel")
+	advance(31 * time.Minute)
+	ask("4", "channel")
+	ask("5", "existing")
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	want := []string{"ses_1", "ses_2", "ses_1", "ses_3", "ses_2"}
+	if strings.Join(e.sessions, ",") != strings.Join(want, ",") {
+		t.Fatalf("sessions = %v, want %v", e.sessions, want)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.state.Threads["channel"].Location.Kind != "channel" {
+		t.Fatal("fresh channel conversation lost its location")
 	}
 }
