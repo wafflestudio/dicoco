@@ -77,6 +77,7 @@ func TestReviewCommandsPassGHGuard(t *testing.T) {
 	url := "https://github.com/wafflestudio/dicoco/pull/1"
 	for _, args := range [][]string{
 		{"pr", "view", url, "--json", "state,isDraft,headRefOid"},
+		{"pr", "view", url, "--json", "title,body,commits"},
 		{"api", "--method", "GET", "repos/wafflestudio/dicoco/pulls/1/reviews"},
 		{"pr", "review", url, "--comment", "--body", reviewMarker + "\n- `a.go:1` 문제\n_참고용 자동 리뷰 · 모델: openrouter/x · 리뷰 커밋: abc_"},
 	} {
