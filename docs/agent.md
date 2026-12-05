@@ -62,6 +62,7 @@
 | `DISCORD_TOKEN_FILE` | `/var/run/secrets/discord-bot/token` | 기존 봇 토큰이 들어 있는 파일. **토큰 값이 아니라 파일 경로**를 지정한다. |
 | `AGENT_ENABLED` | `false` (`enabled` 이미지는 `true`) | `true`이면 OpenCode 에이전트를 실행한다. 배포에서 끄려면 `false`로 덮어쓴다. |
 | `AGENT_ONLY` | `false` | `true`면 에이전트만 등록한다. 로컬 테스트 시 기존 Notion·게임 등의 설정 없이 에이전트만 실행하는 용도. |
+| `AGENT_PR_REVIEW` | `false` | `true`면 서버 채널에 공유된 wafflestudio PR 링크를 자동 리뷰해 GitHub에 남긴다. `AGENT_ENABLED=true`일 때만 동작한다. 아래 "자동 PR 리뷰" 참고. |
 | `OPENCODE_DIRECTORY` | 로컬 현재 디렉터리, 이미지 `/workspace/dicoco` | **OpenCode가 실행되는 환경 기준** 조사 대상 디렉터리. 로컬에서는 절대 경로로 변환한다. 외부 서버를 사용할 때도 그 서버의 절대 경로를 넣는다. |
 | `OPENCODE_BINARY` | `opencode` | 봇이 실행할 OpenCode 2 실행 파일 경로. 이미지에는 빌드 시점의 공식 최신 v2가 설치된다. |
 | `OPENCODE_MODEL` | 로컬 없음, 이미지 `openrouter/deepseek/deepseek-v4.1-flash-1017` | 봇 시작 시 선택할 모델의 전체 ID (`제공자ID/모델ID`). 유료 모델도 지정할 수 있다. OpenCode는 시작 직후 잠시 모델 목록이 비어 있으므로 최대 30초까지 기다린다. 도구 호출이 가능한 활성 모델이 아니면 시작을 실패 처리한다. 비우면 OpenCode 기본값을 사용한다. |
@@ -197,7 +198,7 @@ OpenCode가 `gh pr view`, `gh pr diff`, `gh api --method GET`으로 관련 자�
 
 ### 자동 PR 리뷰
 
-에이전트가 켜져 있으면, 서버 채널에 `github.com/wafflestudio/REPO/pull/N` 링크가 올라올 때 멘션 없이도 자동 리뷰를 대기열에 넣고 원본 메시지에 👀 리액션을 단다.
+`AGENT_PR_REVIEW=true`이고 에이전트가 켜져 있으면, 서버 채널에 `github.com/wafflestudio/REPO/pull/N` 링크가 올라올 때 멘션 없이도 자동 리뷰를 대기열에 넣고 원본 메시지에 👀 리액션을 단다.
 결과는 **GitHub에만** 남기고 Discord에는 답하지 않는다. CodeRabbit 등 다른 리뷰 봇과 함께 쓰므로 요약·설명·스타일 제안은 쓰지 않는다.
 
 - 열린 PR만 리뷰한다. closed·merged·draft PR은 아무것도 게시하지 않는다.

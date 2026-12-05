@@ -9,6 +9,7 @@ import (
 func TestLoadDiscordToken(t *testing.T) {
 	t.Setenv("AGENT_ENABLED", "")
 	t.Setenv("AGENT_ONLY", "")
+	t.Setenv("AGENT_PR_REVIEW", "")
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(tokenFile, []byte("test-token\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -21,8 +22,16 @@ func TestLoadDiscordToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if cfg.AgentEnabled {
-		t.Fatal("agent must be disabled by default")
+	if cfg.AgentEnabled || cfg.AgentPRReview {
+		t.Fatal("agent and PR review must be disabled by default")
+	}
+	t.Setenv("AGENT_PR_REVIEW", "true")
+	if cfg, err = Load(); err != nil || !cfg.AgentPRReview {
+		t.Fatalf("AGENT_PR_REVIEW=true: review=%v err=%v", cfg.AgentPRReview, err)
+	}
+	t.Setenv("AGENT_PR_REVIEW", "maybe")
+	if _, err = Load(); err == nil {
+		t.Fatal("invalid AGENT_PR_REVIEW must fail")
 	}
 	if cfg.DiscordToken != "test-token" {
 		t.Fatalf("unexpected Discord token: %q", cfg.DiscordToken)
