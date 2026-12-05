@@ -15,10 +15,12 @@ const DefaultDiscordTokenFile = "/var/run/secrets/discord-bot/token"
 const DefaultAgentOpenRouterKeyFile = "/var/run/secrets/discord-bot/agent_openrouter_key"
 
 type Config struct {
-	DiscordToken         string
-	DiscordTokenFile     string
-	AgentEnabled         bool
-	AgentOnly            bool
+	DiscordToken     string
+	DiscordTokenFile string
+	AgentEnabled     bool
+	AgentOnly        bool
+	// AgentPRReview turns on automatic GitHub reviews of PR links shared in Discord.
+	AgentPRReview        bool
 	OpenCodeURL          string
 	OpenCodePassword     string
 	OpenCodeDirectory    string
@@ -59,6 +61,12 @@ func Load() (Config, error) {
 		cfg.AgentEnabled, err = strconv.ParseBool(value)
 		if err != nil {
 			return Config{}, fmt.Errorf("parse AGENT_ENABLED: %w", err)
+		}
+	}
+	if value := os.Getenv("AGENT_PR_REVIEW"); value != "" {
+		cfg.AgentPRReview, err = strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse AGENT_PR_REVIEW: %w", err)
 		}
 	}
 	if cfg.AgentOnly && !cfg.AgentEnabled {

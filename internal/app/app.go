@@ -111,7 +111,7 @@ func Run() error {
 		discordClient.Register(onreaction.New())
 		// A nil *agent.Handler must not become a non-nil interface.
 		var reviewer githubpr.Reviewer
-		if agentHandler != nil {
+		if agentHandler != nil && cfg.AgentPRReview {
 			reviewer = agentHandler
 		}
 		discordClient.Register(githubpr.New(reviewer))
