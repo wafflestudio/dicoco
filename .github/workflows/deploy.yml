@@ -93,6 +93,11 @@ jobs:
           context: .
           file: ./Dockerfile
           platforms: linux/arm64
+          # Push a plain image manifest the tag points to directly. With an
+          # attestation index, a rebuild of identical content reuses an untagged
+          # child manifest that registry cleanup can delete, breaking pulls.
+          provenance: false
+          sbom: false
           build-args: |
             AGENT_VARIANT=${{ env.AGENT_VARIANT }}
             OPENCODE_VERSION=${{ steps.opencode.outputs.version || 'latest' }}
