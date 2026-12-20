@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"sort"
 	"strings"
@@ -22,6 +23,12 @@ type managedTask struct {
 	ThreadIDs                                      []string
 	LastEdited                                     string
 	ThreadURL                                      string
+}
+
+type managedTaskList struct {
+	tasks             []managedTask
+	owners            map[string]string
+	incompleteSources map[string]bool
 }
 
 const defaultDeadlineText = "다음 회의 전 (회의록에 데드라인을 명시해주세요)"
@@ -191,9 +198,16 @@ func parseManagedTask(b notionBlock, owner, pageURL, meetingDate string) (manage
 	if err := json.Unmarshal(b.Data["to_do"], &raw); err != nil {
 		return managedTask{}, err
 	}
-	title := ""
-	if len(raw.RichText) > 0 {
-		title = raw.RichText[0].PlainText
+	title, source, thread := "", "", ""
+	for i, part := range raw.RichText {
+		switch {
+		case part.Href != "" && part.PlainText == "출처":
+			source = part.Href
+		case part.Href != "" && part.PlainText == "스레드":
+			thread = part.Href
+		case i == 0:
+			title = part.PlainText
+		}
 	}
 	title, due, _ := strings.Cut(title, " · 기한: ")
 	due = strings.TrimSpace(strings.TrimSuffix(due, " · "))
@@ -201,30 +215,17 @@ func parseManagedTask(b notionBlock, owner, pageURL, meetingDate string) (manage
 	if defaultDeadline {
 		due = meetingDate
 	}
-	source, thread := "", ""
-	for _, part := range raw.RichText {
-		if part.Href != "" && part.PlainText == "출처" {
-			source = part.Href
-		}
-		if part.Href != "" && part.PlainText == "스레드" {
-			thread = part.Href
-		}
-	}
-	if title == "" || source == "" {
-		return managedTask{}, fmt.Errorf("managed TODO %s lacks title or source", b.ID)
-	}
 	return managedTask{BlockID: b.ID, Owner: owner, Title: title, DueDate: due, DefaultDeadline: defaultDeadline, SourceURL: source, URL: pageURL + "#" + strings.ReplaceAll(b.ID, "-", ""), Checked: raw.Checked, ThreadIDs: uniqueStrings(append(threadIDs(title), threadIDs(thread)...)), LastEdited: b.LastEdited, ThreadURL: thread}, nil
 }
-func (n notionCollector) managedTasks(ctx context.Context, heading, pageURL, meetingDate string) ([]managedTask, map[string]string, error) {
+func (n notionCollector) managedTasks(ctx context.Context, heading, pageURL, meetingDate string) (managedTaskList, error) {
+	list := managedTaskList{owners: map[string]string{}, incompleteSources: map[string]bool{}}
 	if heading == "" {
-		return nil, map[string]string{}, nil
+		return list, nil
 	}
 	groups, err := n.directChildren(ctx, heading)
 	if err != nil {
-		return nil, nil, err
+		return managedTaskList{}, err
 	}
-	owners := map[string]string{}
-	tasks := []managedTask{}
 	for _, group := range groups {
 		if group.Type != "bulleted_list_item" {
 			continue
@@ -234,16 +235,16 @@ func (n notionCollector) managedTasks(ctx context.Context, heading, pageURL, mee
 		if owner == "" {
 			continue
 		}
-		if owners[owner] != "" {
-			return nil, nil, fmt.Errorf("duplicate TODO owner group %s", owner)
+		if list.owners[owner] != "" {
+			return managedTaskList{}, fmt.Errorf("duplicate TODO owner group %s", owner)
 		}
-		owners[owner] = group.ID
+		list.owners[owner] = group.ID
 		if !group.HasChildren {
 			continue
 		}
 		children, err := n.directChildren(ctx, group.ID)
 		if err != nil {
-			return nil, nil, err
+			return managedTaskList{}, err
 		}
 		for _, b := range children {
 			if b.Type != "to_do" {
@@ -251,13 +252,24 @@ func (n notionCollector) managedTasks(ctx context.Context, heading, pageURL, mee
 			}
 			t, err := parseManagedTask(b, owner, pageURL, meetingDate)
 			if err != nil {
-				return nil, nil, err
+				return managedTaskList{}, err
 			}
-			tasks = append(tasks, t)
+			missingTitle := strings.TrimSpace(t.Title) == ""
+			missingSource := strings.TrimSpace(t.SourceURL) == ""
+			if missingTitle || missingSource {
+				slog.WarnContext(ctx, "skipping incomplete managed TODO",
+					"block_id", b.ID, "meeting_date", meetingDate,
+					"missing_title", missingTitle, "missing_source", missingSource)
+				if !missingSource {
+					list.incompleteSources[t.SourceURL] = true
+				}
+				continue
+			}
+			list.tasks = append(list.tasks, t)
 		}
 	}
-	sort.Slice(tasks, func(i, j int) bool { return tasks[i].BlockID < tasks[j].BlockID })
-	return tasks, owners, nil
+	sort.Slice(list.tasks, func(i, j int) bool { return list.tasks[i].BlockID < list.tasks[j].BlockID })
+	return list, nil
 }
 func (n notionCollector) sourceBlock(ctx context.Context, sourceURL string) (notionBlock, error) {
 	u, err := url.Parse(sourceURL)

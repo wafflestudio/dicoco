@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -113,17 +114,19 @@ func syncNextMeeting(ctx context.Context, cfg Config, n notionCollector, d disco
 	if err != nil {
 		return "", err
 	}
-	existing, owners, err := n.managedTasks(ctx, heading, target.Page.URL, target.Date)
+	existing, err := n.managedTasks(ctx, heading, target.Page.URL, target.Date)
 	if err != nil {
 		return "", err
 	}
 	bySource := map[string]bool{}
-	for _, t := range existing {
+	for _, t := range existing.tasks {
 		if bySource[t.SourceURL] {
 			return "", fmt.Errorf("duplicate managed TODO source %s", t.SourceURL)
 		}
 		bySource[t.SourceURL] = true
 	}
+	// An existing source link still prevents a duplicate if the title went missing.
+	maps.Copy(bySource, existing.incompleteSources)
 	if source == nil || !sourceEditedOnMeetingDay(*source) {
 		return heading, nil
 	}
@@ -133,7 +136,7 @@ func syncNextMeeting(ctx context.Context, cfg Config, n notionCollector, d disco
 		return "", err
 	}
 	if sourceHeading != "" {
-		previousTasks, _, err := n.managedTasks(ctx, sourceHeading, source.Page.URL, source.Date)
+		previous, err := n.managedTasks(ctx, sourceHeading, source.Page.URL, source.Date)
 		if err != nil {
 			return "", err
 		}
@@ -141,7 +144,7 @@ func syncNextMeeting(ctx context.Context, cfg Config, n notionCollector, d disco
 		if cfg.Mode == "notion-sync" {
 			carryCfg.DryRun = true
 		}
-		carry, err := refreshCompletion(ctx, carryCfg, n, d, ai, previousTasks, result)
+		carry, err := refreshCompletion(ctx, carryCfg, n, d, ai, previous.tasks, result)
 		if err != nil {
 			return "", err
 		}
@@ -249,7 +252,7 @@ func syncNextMeeting(ctx context.Context, cfg Config, n notionCollector, d disco
 	}
 	for _, t := range planned {
 		// A failed append can have succeeded remotely. The next run reads source links before writing.
-		if group := owners[t.Owner]; group != "" {
+		if group := existing.owners[t.Owner]; group != "" {
 			if _, err = n.appendChildren(ctx, group, []any{todoBlock(t)}, ""); err != nil {
 				return "", err
 			}
@@ -261,7 +264,7 @@ func syncNextMeeting(ctx context.Context, cfg Config, n notionCollector, d disco
 			if len(added) != 1 || added[0].ID == "" {
 				return "", fmt.Errorf("owner group creation unconfirmed")
 			}
-			owners[t.Owner] = added[0].ID
+			existing.owners[t.Owner] = added[0].ID
 		}
 		result.CreatedTasks++
 	}
@@ -502,15 +505,15 @@ func runDailyPipeline(ctx context.Context, cfg Config, api *apiClient) (result R
 		return result, nil
 	}
 	beginStage("read_target_todos")
-	tasks, _, err := n.managedTasks(ctx, heading, target.Page.URL, target.Date)
+	current, err := n.managedTasks(ctx, heading, target.Page.URL, target.Date)
 	if err != nil {
 		return result, err
 	}
-	if len(tasks) > 60 {
+	if len(current.tasks) > 60 {
 		return result, fmt.Errorf("managed TODO count exceeds 60")
 	}
 	beginStage("refresh_completion")
-	open, err := refreshCompletion(ctx, cfg, n, d, ai, tasks, &result)
+	open, err := refreshCompletion(ctx, cfg, n, d, ai, current.tasks, &result)
 	if err != nil {
 		return result, err
 	}
