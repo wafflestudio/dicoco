@@ -1,10 +1,12 @@
 package opsreminder
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -28,11 +30,29 @@ func TestMeetingPairUsesDateRatherThanCreatedTime(t *testing.T) {
 }
 
 func TestDailyPipelineRecoversHeadingAndContinuesAfterInvalidCandidate(t *testing.T) {
-	t.Run("operations", func(t *testing.T) { testDailyPipeline(t, "") })
-	t.Run("waffice", func(t *testing.T) { testDailyPipeline(t, wafficeProfile) })
+	t.Run("operations", func(t *testing.T) { testDailyPipeline(t, "", false) })
+	t.Run("waffice", func(t *testing.T) { testDailyPipeline(t, wafficeProfile, false) })
 }
 
-func testDailyPipeline(t *testing.T, profile string) {
+func TestWafficeDailyContinuesAfterIncompleteManagedTODOs(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	testDailyPipeline(t, wafficeProfile, true)
+
+	for _, want := range []string{
+		"block_id=missing-source meeting_date=2026-11-20 missing_title=false missing_source=true",
+		"block_id=missing-title meeting_date=2026-11-20 missing_title=true missing_source=false",
+	} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("missing warning %q in logs: %s", want, &logs)
+		}
+	}
+}
+
+func testDailyPipeline(t *testing.T, profile string, incompleteTODOs bool) {
 	t.Helper()
 	now := time.Date(2026, 11, 19, 10, 0, 0, 0, time.FixedZone("KST", 9*3600))
 	sourceID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -52,7 +72,17 @@ func testDailyPipeline(t *testing.T, profile string) {
 		sourceChannel, reminderChannel = "555555555555555555", "555555555555555555"
 	}
 	sourceTasks := `{"id":"` + sourceBlockID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"공지 작성 @담당자","mention":{"type":"user","user":{"name":"담당자"}}}],"checked":false}},{"id":"` + invalidCandidateID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"다른 작업"}],"checked":false}}`
-	headingExists := false
+	brokenTasks := ""
+	expectedWrites := 2
+	headingExists := incompleteTODOs
+	if incompleteTODOs {
+		const alreadyLinkedID = "44444444-4444-4444-4444-444444444444"
+		alreadyLinkedURL := "https://notion.so/source#" + strings.ReplaceAll(alreadyLinkedID, "-", "")
+		sourceTasks += `,{"id":"` + alreadyLinkedID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"이미 연결된 작업"}],"checked":false}}`
+		brokenTasks = `{"id":"missing-source","type":"to_do","to_do":{"rich_text":[{"plain_text":"직접 추가한 작업"},{"plain_text":"출처"}]}},
+			{"id":"missing-title","type":"to_do","to_do":{"rich_text":[{"plain_text":"출처","href":"` + alreadyLinkedURL + `"}]}}`
+		expectedWrites = 1
+	}
 	taskExists := false
 	posted := ""
 	posts := 0
@@ -89,11 +119,11 @@ func testDailyPipeline(t *testing.T, profile string) {
 		case path == "/v1/blocks/22222222-2222-2222-2222-222222222222/children":
 			return response(`{"results":[` + sourceTasks + `],"has_more":false}`), nil
 		case path == "/v1/blocks/"+headingID+"/children" && req.Method == "GET":
-			if !taskExists {
+			if !taskExists && !incompleteTODOs {
 				return response(`{"results":[],"has_more":false}`), nil
 			}
 			return response(`{"results":[{"id":"` + groupID + `","type":"bulleted_list_item","has_children":true,"bulleted_list_item":{"rich_text":[{"plain_text":"담당자"}]}}],"has_more":false}`), nil
-		case path == "/v1/blocks/"+headingID+"/children" && req.Method == "PATCH":
+		case req.Method == "PATCH" && (path == "/v1/blocks/"+headingID+"/children" || path == "/v1/blocks/"+groupID+"/children"):
 			body, _ := io.ReadAll(req.Body)
 			if !strings.Contains(string(body), defaultDeadlineText) || !strings.Contains(string(body), sourceURL) || !strings.Contains(string(body), `"to_do"`) {
 				t.Fatalf("wrong nested TODO payload: %s", body)
@@ -102,7 +132,14 @@ func testDailyPipeline(t *testing.T, profile string) {
 			taskExists = true
 			return response(`{"results":[{"id":"` + groupID + `","type":"bulleted_list_item"}]}`), nil
 		case path == "/v1/blocks/"+groupID+"/children":
-			return response(`{"results":[{"id":"` + taskID + `","type":"to_do","last_edited_time":"2026-11-19T00:00:00Z","to_do":{"rich_text":[{"plain_text":"공지 작성 · 기한: ` + defaultDeadlineText + ` · "},{"plain_text":"출처","href":"` + sourceURL + `"}],"checked":false}}],"has_more":false}`), nil
+			blocks := brokenTasks
+			if taskExists {
+				if blocks != "" {
+					blocks += ","
+				}
+				blocks += `{"id":"` + taskID + `","type":"to_do","last_edited_time":"2026-11-19T00:00:00Z","to_do":{"rich_text":[{"plain_text":"공지 작성 · 기한: ` + defaultDeadlineText + ` · "},{"plain_text":"출처","href":"` + sourceURL + `"}],"checked":false}}`
+			}
+			return response(`{"results":[` + blocks + `],"has_more":false}`), nil
 		case path == "/v1/blocks/"+strings.ReplaceAll(sourceBlockID, "-", ""):
 			return response(`{"id":"` + sourceBlockID + `","type":"to_do","last_edited_time":"2026-11-07T13:10:00Z","to_do":{"rich_text":[{"plain_text":"공지 작성 @담당자"}],"checked":false}}`), nil
 		case path == "/api/v10/users/@me":
@@ -169,14 +206,14 @@ func testDailyPipeline(t *testing.T, profile string) {
 	if !errors.As(err, &partial) || partial.Stage != "partial_completion" || first.ModelFailures != 1 {
 		t.Fatalf("expected one deferred candidate: result=%+v err=%v", first, err)
 	}
-	if first.CreatedTasks != 1 || first.Sent != 1 || posts != 1 || writes != 2 || checks != 0 || validVerifications != 2 || invalidVerifications != 2 {
+	if first.CreatedTasks != 1 || first.Sent != 1 || posts != 1 || writes != expectedWrites || checks != 0 || validVerifications != 2 || invalidVerifications != 2 {
 		t.Fatalf("first=%+v posts=%d writes=%d checks=%d verifications=%d/%d", first, posts, writes, checks, validVerifications, invalidVerifications)
 	}
 	if !strings.Contains(posted, "기한: 다음 회의 전 (2026-11-20)") || !strings.Contains(posted, "<@777777777777777777>") || strings.Contains(posted, "근거:") {
 		t.Fatalf("wrong reminder %q", posted)
 	}
 	second, err := runWithAPI(context.Background(), cfg, api)
-	if !errors.As(err, &partial) || partial.Stage != "partial_completion" || second.ModelFailures != 1 || second.CreatedTasks != 0 || second.AlreadySent != 1 || posts != 1 || writes != 2 || invalidVerifications != 4 {
+	if !errors.As(err, &partial) || partial.Stage != "partial_completion" || second.ModelFailures != 1 || second.CreatedTasks != 0 || second.AlreadySent != 1 || posts != 1 || writes != expectedWrites || invalidVerifications != 4 {
 		t.Fatalf("second=%+v err=%v posts=%d writes=%d", second, err, posts, writes)
 	}
 }
