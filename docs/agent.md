@@ -2,7 +2,7 @@
 
 배포 워크플로는 `AGENT_VARIANT=enabled`로 OpenCode와 GitHub CLI를 포함한 이미지를 만든다. 이 이미지는 `AGENT_ENABLED=true`가 기본이라 별도 설정 없이 에이전트를 시작하고, 기본 이미지(`disabled`)는 `AGENT_ENABLED=false`다. 코드 기본값은 `false`이므로 이미지 밖에서 실행할 때는 `AGENT_ENABLED=true`를 명시한다. 로컬 이미지는 `docker build --build-arg AGENT_VARIANT=enabled .`로 만든다.
 
-기본 모델은 OpenRouter의 `deepseek/deepseek-v4.1-flash-1017`(유료)다. 전체 ID는 OpenCode 제공자 ID `openrouter`와 OpenRouter 모델 ID `deepseek/deepseek-v4.1-flash-1017`을 이어 붙인 `openrouter/deepseek/deepseek-v4.1-flash-1017`이다. 에이전트 전용 OpenRouter 키를 사용하며, ops reminder의 `openrouter_key`와는 별개다.
+기본 모델은 OpenRouter의 `~deepseek/deepseek-flash-latest`이다. 이 별칭은 최신 DeepSeek Flash 모델을 가리키며 실제 요청을 처리한 모델의 요금이 적용된다. OpenCode 전체 ID는 `openrouter/~deepseek/deepseek-flash-latest`이다. 에이전트 전용 OpenRouter 키를 사용하며, ops reminder의 `openrouter_key`와는 별개다.
 
 ## 실행 구조와 사용법
 
@@ -10,7 +10,7 @@
 컨테이너 1개 (메모리 제한은 아래 프로세스들의 합계)
   Go Discord 봇
     └─ opencode serve --hostname 127.0.0.1 --port 0
-         └─ OPENCODE_MODEL(기본 openrouter/deepseek/deepseek-v4.1-flash-1017)로 조사
+         └─ OPENCODE_MODEL(기본 openrouter/~deepseek/deepseek-flash-latest)로 조사
 ```
 
 봇이 OpenCode를 자식 프로세스로 시작하고, 생성된 로컬 주소와 인증 비밀번호를 메모리에서 받아 HTTP로 호출한다.
@@ -65,7 +65,7 @@
 | `AGENT_PR_REVIEW` | `false` | `true`면 서버 채널에 공유된 wafflestudio PR 링크를 자동 리뷰해 GitHub에 남긴다. `AGENT_ENABLED=true`일 때만 동작한다. 아래 "자동 PR 리뷰" 참고. |
 | `OPENCODE_DIRECTORY` | 로컬 현재 디렉터리, 이미지 `/workspace/dicoco` | **OpenCode가 실행되는 환경 기준** 조사 대상 디렉터리. 로컬에서는 절대 경로로 변환한다. 외부 서버를 사용할 때도 그 서버의 절대 경로를 넣는다. |
 | `OPENCODE_BINARY` | `opencode` | 봇이 실행할 OpenCode 2 실행 파일 경로. 이미지에는 빌드 시점의 공식 최신 v2가 설치된다. |
-| `OPENCODE_MODEL` | 로컬 없음, 이미지 `openrouter/deepseek/deepseek-v4.1-flash-1017` | 봇 시작 시 선택할 모델의 전체 ID (`제공자ID/모델ID`). 유료 모델도 지정할 수 있다. OpenCode는 시작 직후 잠시 모델 목록이 비어 있으므로 최대 30초까지 기다린다. 도구 호출이 가능한 활성 모델이 아니면 시작을 실패 처리한다. 비우면 OpenCode 기본값을 사용한다. |
+| `OPENCODE_MODEL` | 로컬 없음, 이미지 `openrouter/~deepseek/deepseek-flash-latest` | 봇 시작 시 선택할 모델의 전체 ID (`제공자ID/모델ID`). 유료 모델도 지정할 수 있다. OpenCode는 시작 직후 잠시 모델 목록이 비어 있으므로 최대 30초까지 기다린다. 도구 호출이 가능한 활성 모델이 아니면 시작을 실패 처리한다. 비우면 OpenCode 기본값을 사용한다. |
 | `OPENROUTER_API_KEY_FILE` | `/var/run/secrets/discord-bot/agent_openrouter_key` | 에이전트 전용 OpenRouter 키 파일. 봇이 읽어 로컬 OpenCode에 `OPENROUTER_API_KEY`로 전달한다. 기본 경로에 파일이 없으면 키 없이 시작하고, 직접 지정한 경로가 없거나 파일이 비어 있으면 시작을 실패 처리한다. `OPENCODE_URL`(외부 서버)과는 함께 쓸 수 없다. |
 | `OPENCODE_URL` | 없음 | 비우면 봇이 로컬 OpenCode를 시작한다. 이미 띄운 서버를 쓰려는 경우에만 URL을 지정한다. 이 경우 서버 시작·종료는 외부에서 관리한다. |
 | `OPENCODE_PASSWORD_FILE` | 없음 | 외부 서버의 비밀번호 파일. `OPENCODE_URL`과 함께 사용하며 Basic 인증의 사용자 이름은 `opencode`다. 봇이 시작하는 로컬 서버는 비밀번호를 자동으로 받으므로 설정하지 않는다. |
