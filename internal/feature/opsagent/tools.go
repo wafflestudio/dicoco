@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/wafflestudio/dicoco/internal/harness"
@@ -85,6 +87,12 @@ func (t *turn) say() harness.Tool {
 			t.reviewed = true
 			return harness.Result{Text: "아직 보내지 않았습니다. 그 사이 새 메시지가 왔습니다. 이어서 보이는 메시지를 확인하고, 그대로 또는 고쳐서 say를 다시 호출하거나, 필요 없어졌으면 pass 하세요."}, nil
 		}
+		// Checked here rather than in the prompt, where asking for restraint
+		// also makes the model speak up less often.
+		if n := visibleLength(a.Text); !t.called && !t.trimmed && n > uninvitedLength {
+			t.trimmed = true
+			return harness.Result{Text: fmt.Sprintf("아직 보내지 않았습니다. 부르지 않은 대화에 끼어드는 말로는 깁니다(%d자). 말하기로 한 판단은 그대로 두고, 가장 중요한 것만 한두 문장, %d자 이내로 줄여 say를 다시 호출하세요. 더 궁금하면 사람들이 물어봅니다. 누가 자세한 답을 요청한 경우에만 그대로 다시 보내세요.", n, uninvitedLength)}, nil
+		}
 		replyTo := strings.TrimPrefix(a.ReplyTo, "#")
 		if _, err := strconv.ParseUint(replyTo, 10, 64); err != nil {
 			replyTo = ""
@@ -97,6 +105,13 @@ func (t *turn) say() harness.Tool {
 		return harness.Result{Text: "보냈습니다.", End: a.Done == nil || *a.Done}, nil
 	}
 	return tool
+}
+
+var linkTarget = regexp.MustCompile(`\]\([^)\s]*\)`)
+
+// visibleLength counts characters as readers see them, without link targets.
+func visibleLength(text string) int {
+	return utf8.RuneCountInString(linkTarget.ReplaceAllString(text, "]"))
 }
 
 func (t *turn) react() harness.Tool {

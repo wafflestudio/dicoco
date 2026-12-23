@@ -47,7 +47,21 @@ const (
 	elideTokens   = 90_000
 	maxPassive    = 20
 	roomIdle      = 7 * 24 * time.Hour
+	// uninvitedLength is how many visible characters an unasked remark may have
+	// before the model is told once to shorten it.
+	uninvitedLength = 160
 )
+
+// pace keeps the agent from jumping into a conversation it was not called to.
+type pace struct {
+	// quiet is how long people must have stopped writing; limit bounds the
+	// whole wait in a busy conversation.
+	quiet, limit time.Duration
+	// talking is how long after its own message the agent answers without waiting.
+	talking time.Duration
+}
+
+var defaultPace = pace{quiet: 20 * time.Second, limit: time.Minute, talking: 3 * time.Minute}
 
 type discordAPI interface {
 	Channel(string, ...discordgo.RequestOption) (*discordgo.Channel, error)
@@ -97,6 +111,7 @@ type Handler struct {
 	// forgetful means there is no store that survives a restart.
 	forgetful bool
 	now       func() time.Time
+	pace      pace
 
 	mu    sync.Mutex
 	rooms map[string]*room
@@ -114,7 +129,12 @@ type room struct {
 	running    bool
 	reset      bool
 	lastActive time.Time
-	sent       []string // recent own messages, to recognize their echoes
+	sent       []string  // recent own messages, to recognize their echoes
+	heard      time.Time // when a person last wrote
+	spokeAt    time.Time
+
+	// wake interrupts settle when something arrives.
+	wake chan struct{}
 
 	// The fields below belong to the room's single worker.
 	session  *harness.Session
@@ -136,7 +156,7 @@ func New(ctx context.Context, config Config) *Handler {
 	if forgetful {
 		config.Store = &volatile{}
 	}
-	return &Handler{Config: config, forgetful: forgetful, ctx: ctx, memory: &memory{store: config.Store}, now: time.Now,
+	return &Handler{Config: config, forgetful: forgetful, ctx: ctx, memory: &memory{store: config.Store}, now: time.Now, pace: defaultPace,
 		rooms: make(map[string]*room), slots: make(chan struct{}, 2)}
 }
 
@@ -211,6 +231,11 @@ func (h *Handler) onMessage(botID string, m *discordgo.Message) {
 	} else {
 		r.inbox = append(r.inbox, entry{message: m, called: called})
 	}
+	r.heard = time.Now()
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
 	h.start(r)
 }
 
@@ -247,7 +272,7 @@ func (h *Handler) room(id, guildID, botID string) *room {
 				delete(h.rooms, key)
 			}
 		}
-		r = &room{id: id, guildID: guildID, botID: botID, dm: guildID == ""}
+		r = &room{id: id, guildID: guildID, botID: botID, dm: guildID == "", wake: make(chan struct{}, 1)}
 		h.rooms[id] = r
 	}
 	r.lastActive = h.now()
@@ -286,14 +311,17 @@ func (h *Handler) start(r *room) {
 				h.mu.Unlock()
 				return
 			}
-			reset := r.reset
-			r.reset = false
 			h.mu.Unlock()
+			h.settle(r)
 			select {
 			case h.slots <- struct{}{}:
 			case <-h.ctx.Done():
 				continue
 			}
+			h.mu.Lock()
+			reset := r.reset
+			r.reset = false
+			h.mu.Unlock()
 			if reset {
 				h.resetRoom(r)
 			} else {
@@ -302,6 +330,28 @@ func (h *Handler) start(r *room) {
 			<-h.slots
 		}
 	})
+}
+
+// settle lets people finish, and answer each other, before an uninvited turn.
+// It returns at once when the agent is called or is already in the conversation.
+func (h *Handler) settle(r *room) {
+	started := time.Now()
+	for {
+		h.mu.Lock()
+		urgent := r.reset || slices.ContainsFunc(r.inbox, func(e entry) bool { return e.called }) ||
+			(!r.spokeAt.IsZero() && time.Since(r.spokeAt) < h.pace.talking)
+		wait := min(h.pace.quiet-time.Since(r.heard), h.pace.limit-time.Since(started))
+		h.mu.Unlock()
+		if urgent || wait <= 0 {
+			return
+		}
+		select {
+		case <-r.wake:
+		case <-time.After(wait):
+		case <-h.ctx.Done():
+			return
+		}
+	}
 }
 
 func (h *Handler) resetRoom(r *room) {
@@ -329,6 +379,7 @@ type turn struct {
 	called   bool
 	spoke    bool
 	reviewed bool
+	trimmed  bool
 	nudged   bool
 	refused  bool
 	lastID   string
@@ -607,6 +658,7 @@ func (h *Handler) send(ctx context.Context, r *room, text, replyTo string) (stri
 		h.mu.Lock()
 		r.sent = append(r.sent, part)
 		r.sent = r.sent[max(0, len(r.sent)-20):]
+		r.spokeAt = time.Now()
 		h.mu.Unlock()
 		sent, err := h.discord.ChannelMessageSendComplex(r.id, message, discordgo.WithContext(ctx))
 		if err != nil {

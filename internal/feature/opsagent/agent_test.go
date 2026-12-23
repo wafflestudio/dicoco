@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -155,6 +156,7 @@ func setup(t *testing.T, config Config, steps ...step) *fixture {
 	h.discord = d
 	h.inScope = func(id string) bool { return id == channel || id == "200" }
 	h.now = func() time.Time { return time.Date(2026, 12, 23, 3, 0, 0, 0, time.UTC) }
+	h.pace = pace{}
 	t.Cleanup(func() { cancel(); h.Wait() })
 	return &fixture{Handler: h, discord: d, model: model, next: 1000}
 }
@@ -250,6 +252,70 @@ func TestNewMessageDuringWorkIsSeenBeforeSpeaking(t *testing.T) {
 	if f.discord.texts() != "" || !strings.Contains(f.model.input(1), "아 찾았어요") || len(f.model.requests) != 2 {
 		t.Fatalf("sent %q after it was already answered", f.discord.texts())
 	}
+}
+
+func TestUninvitedRemarkIsShortenedOnce(t *testing.T) {
+	long := strings.Repeat("가", uninvitedLength+1)
+	link := "28일이에요. [회의록](<https://www.notion.so/" + strings.Repeat("a", uninvitedLength) + ">)"
+	f := setup(t, Config{}, say(long), say(link), say(long), say(long), say(long))
+	f.receive("MT 언제죠")
+	if f.discord.texts() != link || !strings.Contains(f.model.input(1), "아직 보내지 않았습니다") {
+		t.Fatalf("%q", f.discord.texts())
+	}
+	// The model may insist, for example when someone asked for details.
+	f.receive("자세히요")
+	if f.discord.texts() != link+"\n"+long || len(f.model.requests) != 4 {
+		t.Fatalf("%q", f.discord.texts())
+	}
+	// An answer to a call may be long.
+	f.receive("전부 알려줘", mention)
+	if len(f.discord.sent) != 3 || len(f.model.requests) != 5 {
+		t.Fatalf("sent %d, calls %d", len(f.discord.sent), len(f.model.requests))
+	}
+}
+
+func TestWaitsForAPauseUnlessCalled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := setup(t, Config{}, call("pass", `{}`), say("네"))
+		f.pace = defaultPace
+		calls := func() int {
+			synctest.Wait()
+			f.model.mu.Lock()
+			defer f.model.mu.Unlock()
+			return len(f.model.requests)
+		}
+		f.onMessage(bot, f.message("MT 언제죠"))
+		time.Sleep(15 * time.Second)
+		f.onMessage(bot, f.message("28일이요"))
+		time.Sleep(15 * time.Second)
+		if n := calls(); n != 0 {
+			t.Fatalf("%d calls while people are talking", n)
+		}
+		time.Sleep(6 * time.Second)
+		if calls() != 1 || !strings.Contains(f.model.input(0), "MT 언제죠") || !strings.Contains(f.model.input(0), "28일이요") {
+			t.Fatal("both messages belong in one turn after the pause")
+		}
+		// A call ends the wait at once, and the talk that follows needs none.
+		f.onMessage(bot, f.message("음"))
+		f.onMessage(bot, f.message("맞아?", mention))
+		if n := calls(); n != 2 {
+			t.Fatalf("%d calls after a mention", n)
+		}
+		f.onMessage(bot, f.message("그럼 장소는?"))
+		if n := calls(); n != 3 {
+			t.Fatalf("%d calls in a running conversation", n)
+		}
+		// Without a pause it still gets its turn.
+		time.Sleep(defaultPace.talking)
+		for range 7 {
+			f.onMessage(bot, f.message("계속"))
+			time.Sleep(10 * time.Second)
+		}
+		if n := calls(); n != 4 {
+			t.Fatalf("%d calls in a busy conversation", n)
+		}
+		f.Wait()
+	})
 }
 
 func TestFailures(t *testing.T) {
