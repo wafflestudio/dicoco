@@ -65,7 +65,7 @@ func (t *turn) say() harness.Tool {
 		Done    *bool  `json:"done"`
 	}
 	tool := define[arguments]("say", "Post a message to the channel. Ends your turn unless done is false.",
-		`"text":{"type":"string","description":"Message in Discord Markdown."},
+		`"text":{"type":"string","description":"Message in Discord Markdown"},
 		"reply_to":{"type":"string","description":"ID of the message this answers. Omit when it is obvious."},
 		"done":{"type":"boolean","description":"false to keep working after this message, such as after a short 찾아볼게요. Default true."}`, `"text"`, nil)
 	tool.Serial, tool.Final = true, true
