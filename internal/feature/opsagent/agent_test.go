@@ -254,26 +254,6 @@ func TestNewMessageDuringWorkIsSeenBeforeSpeaking(t *testing.T) {
 	}
 }
 
-func TestUninvitedRemarkIsShortenedOnce(t *testing.T) {
-	long := strings.Repeat("가", uninvitedLength+1)
-	link := "28일이에요. [회의록](<https://www.notion.so/" + strings.Repeat("a", uninvitedLength) + ">)"
-	f := setup(t, Config{}, say(long), say(link), say(long), say(long), say(long))
-	f.receive("MT 언제죠")
-	if f.discord.texts() != link || !strings.Contains(f.model.input(1), "아직 보내지 않았습니다") {
-		t.Fatalf("%q", f.discord.texts())
-	}
-	// The model may insist, for example when someone asked for details.
-	f.receive("자세히요")
-	if f.discord.texts() != link+"\n"+long || len(f.model.requests) != 4 {
-		t.Fatalf("%q", f.discord.texts())
-	}
-	// An answer to a call may be long.
-	f.receive("전부 알려줘", mention)
-	if len(f.discord.sent) != 3 || len(f.model.requests) != 5 {
-		t.Fatalf("sent %d, calls %d", len(f.discord.sent), len(f.model.requests))
-	}
-}
-
 func TestWaitsForAPauseUnlessCalled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := setup(t, Config{}, call("pass", `{}`), say("네"))

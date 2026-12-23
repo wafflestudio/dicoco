@@ -47,9 +47,6 @@ const (
 	elideTokens   = 90_000
 	maxPassive    = 20
 	roomIdle      = 7 * 24 * time.Hour
-	// uninvitedLength is how many visible characters an unasked remark may have
-	// before the model is told once to shorten it.
-	uninvitedLength = 80
 )
 
 // pace keeps the agent from jumping into a conversation it was not called to.
@@ -379,7 +376,6 @@ type turn struct {
 	called   bool
 	spoke    bool
 	reviewed bool
-	trimmed  bool
 	nudged   bool
 	refused  bool
 	lastID   string
