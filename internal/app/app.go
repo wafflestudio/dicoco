@@ -180,6 +180,7 @@ func newOpsAgent(ctx context.Context, cfg *config.OpsAgent, engine *opencode.Cli
 	options := opsagent.Config{
 		ChannelID:       cfg.ChannelID,
 		DMUserID:        cfg.DMUserID,
+		DMOnly:          cfg.DMOnly,
 		Model:           llm.New(cfg.OpenRouterKey, cfg.Model),
 		Notion:          notionapi.New(cfg.NotionToken),
 		NotionWrite:     cfg.NotionWrite,
@@ -196,6 +197,6 @@ func newOpsAgent(ctx context.Context, cfg *config.OpsAgent, engine *opencode.Cli
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	handler := opsagent.New(ctx, options)
-	log.Printf("[opsagent] enabled channel=%s dm_only=%t model=%s notion_write=%t", cfg.ChannelID, cfg.DMUserID != "", cfg.Model, cfg.NotionWrite)
+	log.Printf("[opsagent] enabled channel=%s dm=%t dm_only=%t model=%s notion_write=%t", cfg.ChannelID, cfg.DMUserID != "", cfg.DMOnly, cfg.Model, cfg.NotionWrite)
 	return handler, func() { cancel(); handler.Wait() }
 }

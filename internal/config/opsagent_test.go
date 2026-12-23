@@ -32,6 +32,10 @@ func TestLoadOpsAgent(t *testing.T) {
 	if err != nil || c.ChannelID != "123" || c.NotionToken != "shared" || c.Model != DefaultOpsAgentModel || c.CloudflareToken != "" || c.NotionWrite || c.DMUserID != "" {
 		t.Fatalf("%+v %v", c, err)
 	}
+	write("discord_test_user", "397121")
+	if c, err := LoadOpsAgent(); err != nil || c.DMUserID != "" {
+		t.Fatalf("a bad DM user must not stop the channel: %+v %v", c, err)
+	}
 	t.Setenv("OPS_AGENT_DM_ONLY", "true")
 	for _, id := range []string{"", "@someone", "397121"} {
 		write("discord_test_user", id)
@@ -40,8 +44,11 @@ func TestLoadOpsAgent(t *testing.T) {
 		}
 	}
 	write("discord_test_user", "123456789012345678")
-	if c, err := LoadOpsAgent(); err != nil || c.DMUserID != "123456789012345678" {
-		t.Fatalf("%+v %v", c, err)
+	for _, dmOnly := range []string{"true", "false"} {
+		t.Setenv("OPS_AGENT_DM_ONLY", dmOnly)
+		if c, err := LoadOpsAgent(); err != nil || c.DMUserID != "123456789012345678" || c.DMOnly != (dmOnly == "true") {
+			t.Fatalf("%+v %v", c, err)
+		}
 	}
 	write("agent_notion_token", "own")
 	write("cloudflare_kv_token", "cf")

@@ -72,11 +72,12 @@ type CodeEngine interface {
 
 type Config struct {
 	ChannelID string
-	// DMUserID turns on trial mode: the agent serves only this person, in
-	// direct messages, and stays out of the channel.
+	// DMUserID is the one person also served in direct messages, or "".
 	DMUserID string
-	Model    harness.Completer
-	Notion   *notion.Client
+	// DMOnly is trial mode: the agent stays out of the channel.
+	DMOnly bool
+	Model  harness.Completer
+	Notion *notion.Client
 	// NotionWrite adds the tools that create and edit pages.
 	NotionWrite bool
 	// MeetingDatabase is the default Notion database, or "".
@@ -104,9 +105,10 @@ type Handler struct {
 	slots chan struct{}
 }
 
-// room is one conversation: the operations channel or one of its threads.
+// room is one conversation: the operations channel, one of its threads, or a DM.
 type room struct {
 	id, guildID, botID string
+	dm                 bool
 	// The fields below are guarded by Handler.mu.
 	inbox      []entry
 	running    bool
@@ -146,10 +148,10 @@ func (h *Handler) Handles(m *discordgo.Message) bool {
 	if m == nil || m.Author == nil {
 		return false
 	}
-	if h.DMUserID != "" {
-		return m.GuildID == "" && m.Author.ID == h.DMUserID
+	if m.GuildID == "" {
+		return h.DMUserID != "" && m.Author.ID == h.DMUserID
 	}
-	return m.GuildID != "" && h.inScope != nil && h.inScope(m.ChannelID)
+	return !h.DMOnly && h.inScope != nil && h.inScope(m.ChannelID)
 }
 
 func (h *Handler) Register(s *discordgo.Session) {
@@ -185,7 +187,7 @@ func (h *Handler) onMessage(botID string, m *discordgo.Message) {
 	if strings.HasPrefix(text, "!") || (text == "" && len(m.Attachments) == 0) {
 		return
 	}
-	called := h.DMUserID != ""
+	called := m.GuildID == ""
 	for _, user := range m.Mentions {
 		called = called || (user != nil && user.ID == botID)
 	}
@@ -214,7 +216,7 @@ func (h *Handler) onMessage(botID string, m *discordgo.Message) {
 
 // onReaction records a 👎 on the agent's own message as feedback.
 func (h *Handler) onReaction(botID string, reaction *discordgo.MessageReaction) {
-	if h.DMUserID != "" || reaction == nil || reaction.UserID == botID || reaction.Emoji.Name != "👎" || reaction.GuildID == "" || !h.inScope(reaction.ChannelID) {
+	if h.DMOnly || reaction == nil || reaction.UserID == botID || reaction.Emoji.Name != "👎" || reaction.GuildID == "" || !h.inScope(reaction.ChannelID) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, 30*time.Second)
@@ -245,7 +247,7 @@ func (h *Handler) room(id, guildID, botID string) *room {
 				delete(h.rooms, key)
 			}
 		}
-		r = &room{id: id, guildID: guildID, botID: botID}
+		r = &room{id: id, guildID: guildID, botID: botID, dm: guildID == ""}
 		h.rooms[id] = r
 	}
 	r.lastActive = h.now()
@@ -518,7 +520,7 @@ func (h *Handler) history(ctx context.Context, r *room, limit int) string {
 		log.Printf("[opsagent] read history: %v", err)
 		return ""
 	}
-	if len(history) < limit && r.id != h.ChannelID && h.DMUserID == "" {
+	if len(history) < limit && r.id != h.ChannelID && !r.dm {
 		// A thread made from a message shares its ID; that message holds the topic.
 		if root, err := h.discord.ChannelMessage(h.ChannelID, r.id, discordgo.WithContext(ctx)); err == nil && root != nil {
 			history = append(history, root)
@@ -548,8 +550,8 @@ func (h *Handler) system(r *room, notes string, notesErr error) string {
 	if h.MeetingDatabase != "" {
 		s.WriteString("\n`notion_list` and `notion_find` use the operations team's meeting notes database when `database` is omitted.\n")
 	}
-	if h.DMUserID != "" {
-		s.WriteString("\nThis conversation is a private DM with one member of the operations team, not the channel. Every message is addressed to you, so always answer.\n")
+	if r.dm {
+		s.WriteString("\nThis conversation is a private DM with one member of the operations team, not the channel. Every message is addressed to you, so always answer. Your memory is shared with the channel, so `remember` something private from here only if they ask you to.\n")
 	} else if r.id != h.ChannelID {
 		s.WriteString("\nThis conversation is a thread of the operations channel.\n")
 	}

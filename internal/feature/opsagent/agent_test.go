@@ -326,7 +326,7 @@ func TestHistoryOnlyGrowsWhenMemoryChanges(t *testing.T) {
 }
 
 func TestTrialModeServesOnlyOnePersonInDM(t *testing.T) {
-	f := setup(t, Config{DMUserID: "1"}, call("pass", `{}`), call("discord_channels", `{}`, "discord_read", `{}`), say("가평이요"))
+	f := setup(t, Config{DMUserID: "1", DMOnly: true}, call("pass", `{}`), call("discord_channels", `{}`, "discord_read", `{}`), say("가평이요"))
 	dm := func(m *discordgo.Message) { m.ChannelID, m.GuildID = "500", "" }
 	f.receive("운영팀 채널에서 부름", mention)
 	f.receive("다른 사람의 DM", dm, func(m *discordgo.Message) { m.Author.ID = "2" })
@@ -344,6 +344,25 @@ func TestTrialModeServesOnlyOnePersonInDM(t *testing.T) {
 	}
 	if f.discord.texts() != "가평이요" {
 		t.Fatal(f.discord.texts())
+	}
+}
+
+func TestChannelAndDMTogether(t *testing.T) {
+	f := setup(t, Config{DMUserID: "1"}, call("pass", `{}`), call("pass", `{}`), say("디엠 답"))
+	dm := func(m *discordgo.Message) { m.ChannelID, m.GuildID = "500", "" }
+	f.receive("다른 사람의 DM", dm, func(m *discordgo.Message) { m.Author.ID = "2" })
+	if len(f.model.requests) != 0 {
+		t.Fatal("answered someone else's DM")
+	}
+	// The same person may be ignored in the channel but not in the DM.
+	f.receive("채널 잡담")
+	if len(f.model.requests) != 1 || strings.Contains(f.model.requests[0].Messages[0].Content, "private DM") || f.discord.texts() != "" {
+		t.Fatalf("requests=%d %q", len(f.model.requests), f.discord.texts())
+	}
+	f.receive("엠티 어디죠", dm)
+	messages := f.model.requests[1].Messages
+	if !strings.Contains(messages[0].Content, "private DM") || strings.Contains(messages[1].Content, "채널 잡담") || f.discord.texts() != "디엠 답" {
+		t.Fatalf("%+v %q", messages, f.discord.texts())
 	}
 }
 
