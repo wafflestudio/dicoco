@@ -24,6 +24,8 @@ type Client struct {
 	http                     *http.Client
 	modelMu                  sync.RWMutex
 	selectedModel            Model
+	// turns admits one analysis at a time across all callers.
+	turns chan struct{}
 }
 
 func New(baseURL, password, directory string) (*Client, error) {
@@ -31,7 +33,7 @@ func New(baseURL, password, directory string) (*Client, error) {
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("OPENCODE_URL must be an HTTP(S) URL without credentials, query or fragment")
 	}
-	return &Client{url: strings.TrimRight(baseURL, "/"), password: password, directory: directory,
+	return &Client{url: strings.TrimRight(baseURL, "/"), password: password, directory: directory, turns: make(chan struct{}, 1),
 		http: &http.Client{Timeout: 11 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
@@ -168,12 +170,25 @@ func agentRules() []rule {
 var instructions string
 
 func (c *Client) Create(ctx context.Context, title string) (string, error) {
+	return c.create(ctx, title, agentRules())
+}
+
+// CreateReadOnly starts a session that cannot post to GitHub.
+func (c *Client) CreateReadOnly(ctx context.Context, title string) (string, error) {
+	rules := agentRules()
+	for _, command := range []string{"gh pr review*", "gh pr comment*", "gh api --method POST*"} {
+		rules = append(rules, rule{"shell", command, "deny"})
+	}
+	return c.create(ctx, title, rules)
+}
+
+func (c *Client) create(ctx context.Context, title string, rules []rule) (string, error) {
 	var response struct {
 		Data struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	input := map[string]any{"title": title, "location": map[string]string{"directory": c.directory}, "permissions": agentRules()}
+	input := map[string]any{"title": title, "location": map[string]string{"directory": c.directory}, "permissions": rules}
 	if err := c.request(ctx, "POST", "/api/session", input, &response); err != nil {
 		return "", err
 	}
@@ -190,6 +205,12 @@ func (c *Client) Create(ctx context.Context, title string) (string, error) {
 // Ask only returns a completed, successful turn. A failed/partial turn is never
 // represented as a successful "no findings" response.
 func (c *Client) Ask(ctx context.Context, sessionID, requestID, text string) (string, error) {
+	select {
+	case c.turns <- struct{}{}:
+		defer func() { <-c.turns }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 	path := "/api/session/" + url.PathEscape(sessionID)
 	c.modelMu.RLock()
 	model := c.selectedModel

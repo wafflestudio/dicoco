@@ -7,9 +7,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf16"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/wafflestudio/dicoco/internal/discord"
 )
 
 type Engine interface {
@@ -76,7 +76,13 @@ type Handler struct {
 	reviewedAt map[string]time.Time
 	// model is the configured model ID shown in automatic review footers.
 	model string
+	// excluded reports messages that another feature answers.
+	excluded func(*discordgo.Message) bool
 }
+
+// Exclude leaves the given messages to another feature. Call it
+// before the Discord connection opens.
+func (h *Handler) Exclude(excluded func(*discordgo.Message) bool) { h.excluded = excluded }
 
 func New(engine Engine) *Handler {
 	h := &Handler{engine: engine, wake: make(chan struct{}, 1), timeout: 10 * time.Minute, now: time.Now}
@@ -118,7 +124,7 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 			break
 		}
 	}
-	if !mentioned {
+	if !mentioned || (h.excluded != nil && h.excluded(m.Message)) {
 		return
 	}
 	if m.GuildID == "" {
@@ -479,7 +485,7 @@ func (h *Handler) send(s discordAPI, channelID, text string) error {
 // attached to its question in a busy channel. A deleted request still gets the
 // answer as a plain message.
 func (h *Handler) reply(s discordAPI, channelID, messageID, text string) error {
-	for i, part := range splitMessage(text) {
+	for i, part := range discord.SplitMessage(text) {
 		message := &discordgo.MessageSend{Content: part, AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}}
 		if i == 0 && messageID != "" {
 			failIfNotExists := false
@@ -514,22 +520,3 @@ func appendMissing(messages []*discordgo.Message, extra *discordgo.Message) []*d
 }
 
 const dmNotice = "DM에서는 에이전트를 사용할 수 없어요. 서버 채널에서 봇을 멘션해 주세요."
-
-// Discord limits message content in UTF-16 code units. Leave room and preserve UTF-8.
-func splitMessage(text string) []string {
-	var result []string
-	start, units := 0, 0
-	for index, r := range text {
-		n := utf16.RuneLen(r)
-		if units+n > 1900 {
-			result = append(result, text[start:index])
-			start = index
-			units = 0
-		}
-		units += n
-	}
-	if start < len(text) {
-		result = append(result, text[start:])
-	}
-	return result
-}

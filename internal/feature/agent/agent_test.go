@@ -11,6 +11,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/wafflestudio/dicoco/internal/discord"
 )
 
 type fakeDiscord struct {
@@ -168,6 +169,16 @@ func TestMentionsRoutingAndDedup(t *testing.T) {
 	}
 }
 
+func TestExcludedChannelIsLeftToAnotherFeature(t *testing.T) {
+	h, d, _ := testHandler(t)
+	h.Exclude(func(m *discordgo.Message) bool { return m.ChannelID == "ops" })
+	h.handle(d, "bot", event("1", "ops", "guild", "<@bot> question", true))
+	h.handle(d, "bot", event("2", "channel", "guild", "<@bot> question", true))
+	if len(h.state.Requests) != 1 || h.state.Requests[0].ID != "2" {
+		t.Fatalf("requests=%+v", h.state.Requests)
+	}
+}
+
 func TestAnyGuildChannelButNotDM(t *testing.T) {
 	h, d, _ := testHandler(t)
 	h.handle(d, "bot", event("guild", "channel", "guild", "<@bot> request in any channel", true))
@@ -289,7 +300,7 @@ func TestTimeoutInterruptsBeforeNextRequest(t *testing.T) {
 
 func TestSplitMessagePreservesUnicode(t *testing.T) {
 	text := strings.Repeat("한글😀", 1500)
-	parts := splitMessage(text)
+	parts := discord.SplitMessage(text)
 	if strings.Join(parts, "") != text {
 		t.Fatal("content lost")
 	}

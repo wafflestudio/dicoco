@@ -20,12 +20,13 @@ RUN CGO_ENABLED=0 GOOS=linux \
     ./cmd/bot
 
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /guard-gh ./cmd/gh
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /agent-shell ./cmd/agent-shell
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /ops-reminder ./cmd/ops-reminder
 
 FROM debian:bookworm-slim AS tools
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git bash tar gzip libstdc++6 \
+    ca-certificates curl git bash tar gzip libstdc++6 jq ripgrep bsdextrautils \
     && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /etc/apt/keyrings \
@@ -55,6 +56,7 @@ RUN curl -fsSL https://opencode.ai/v2/install -o /tmp/install-opencode.sh \
 FROM tools AS runtime-enabled
 RUN mkdir -p /usr/local/libexec && mv /usr/bin/gh /usr/local/libexec/dicoco-gh
 COPY --from=build /guard-gh /usr/bin/gh
+COPY --from=build /agent-shell /usr/local/libexec/agent-shell
 COPY --from=opencode /usr/local/bin/opencode /usr/local/bin/opencode
 COPY --from=build /server /server
 COPY --from=build /ops-reminder /ops-reminder
@@ -64,6 +66,9 @@ COPY --chown=root:root internal /workspace/dicoco/internal
 COPY --chown=root:root AGENTS.md README.md /workspace/dicoco/
 
 ENV AGENT_ENABLED=true \
+    OPS_AGENT_ENABLED=true \
+    OPS_AGENT_DM_ONLY=true \
+    AGENT_SHELL=/usr/local/libexec/agent-shell \
     OPENCODE_DIRECTORY=/workspace/dicoco \
     OPENCODE_MODEL=openrouter/~deepseek/deepseek-flash-latest \
     XDG_DATA_HOME=/data/opencode/data \
@@ -84,7 +89,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && mkdir -p /workspace/dicoco
 COPY --from=build /server /server
 COPY --from=build /ops-reminder /ops-reminder
-ENV AGENT_ENABLED=false
+ENV AGENT_ENABLED=false OPS_AGENT_ENABLED=false
 USER bot
 WORKDIR /workspace/dicoco
 ENTRYPOINT ["/server"]

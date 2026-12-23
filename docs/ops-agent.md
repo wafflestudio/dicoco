@@ -1,0 +1,79 @@
+# 운영팀 에이전트 운영 안내
+
+운영팀 채널에 상주하는 에이전트다. 멘션이 없어도 모든 메시지를 읽고, 노션 등을 스스로 찾아본 뒤 답할 것이 있을 때만 말한다. 다른 채널의 멘션 기반 [OpenCode 에이전트](agent.md)와는 별개의 기능이며, OpenCode 대신 이 저장소의 하네스(`internal/harness`)로 OpenRouter 모델을 직접 호출한다.
+
+> **지금은 시험 모드다.** `enabled` 이미지는 `OPS_AGENT_DM_ONLY=true`라서 `discord_test_user`에 적힌 한 사람과의 DM에서만 답한다. 운영팀 채널에서는 스스로 읽거나 말하지 않으며, 그 채널의 멘션은 OpenCode 에이전트가 처리한다. 운영팀 채널에서 켜려면 Dockerfile에서 이 줄을 지우고 배포한다.
+
+## 동작
+
+- 범위는 `admin_2026_channel_id` 채널과 그 스레드다. 이 범위의 멘션은 OpenCode 에이전트가 아니라 이 에이전트가 받는다.
+- 사람이 메시지를 쓸 때마다 모델을 호출한다. 모델은 도구로 조사한 뒤 `say`(말하기) 또는 `pass`(침묵)로 턴을 끝낸다. 그냥 쓴 글은 채널에 올라가지 않는다.
+- 봇을 멘션하거나 봇의 말에 답장하면 반드시 답한다. 찾지 못했으면 어디까지 봤는지 말한다.
+- 조사 중에 온 메시지는 다음 모델 호출 전에 전달한다. 말하기 직전에 새 메시지가 있으면 한 번 다시 확인한다.
+- 채널과 스레드마다 대화가 분리되고 동시에 두 곳까지 처리한다. 한 턴은 최대 30단계, 8분이다.
+- `!`로 시작하는 명령은 무시한다. DM은 시험 모드에서 지정한 사람의 것만 받고, 이때는 모든 메시지에 답한다. 따라서 스스로 끼어들지 판단하는 것과 👎 피드백은 DM으로 시험할 수 없다. 다른 봇의 메시지는 문맥으로만 쓴다.
+- 답변은 누구도 핑하지 않는다.
+- `@봇 /new`는 그곳의 대화 맥락과 요약을 비운다. 기억은 남는다.
+- 봇 메시지에 👎를 달면 피드백으로 기억한다(최근 20개).
+
+끼어드는 기준, 말투, 찾는 방법은 [prompt.md](../internal/feature/opsagent/prompt.md)에 있다. 쓰면서 조정할 곳은 대부분 이 파일이며, 수정하면 다음 배포부터 적용된다.
+
+## 도구
+
+| 도구 | 하는 일 |
+|---|---|
+| `notion_search` | 제목으로 페이지·데이터베이스 찾기. Notion API는 본문 검색을 지원하지 않는다. |
+| `notion_list` | 데이터베이스를 기간으로 나열 (예: 이번 달 회의록) |
+| `notion_find` | 기간 안의 페이지 본문을 모두 읽어 단어 찾기. 읽은·빈·실패한 페이지 수를 함께 알려 "없다"의 범위를 분명히 한다. 한 번에 최대 40개. |
+| `notion_read` | 페이지 전체 읽기 |
+| `notion_create_page`, `notion_append`, `notion_update_block`, `notion_update_properties` | 노션 쓰기. `OPS_AGENT_NOTION_WRITE=true`일 때만 있다. 채널에서 요청하거나 동의했을 때만 쓰도록 지시한다([prompt_write.md](../internal/feature/opsagent/prompt_write.md)). |
+| `discord_channels` | 봇이 읽을 수 있는 채널과 활성 스레드 목록 |
+| `discord_search` | 봇이 읽을 수 있는 서버 전체 메시지를 단어·기간으로 검색 |
+| `discord_read` | 같은 서버의 채널·스레드 메시지 읽기 |
+| `remember`, `forget` | 재시작 뒤에도 남는 기억 (최대 100개) |
+| `ask_code_agent` | 코드·PR 질문을 OpenCode 에이전트에 맡기기. 봇을 직접 부른 대화가 아니면 GitHub에 게시할 수 없는 세션을 쓴다. `AGENT_ENABLED=true`일 때만 있다. |
+
+Discord 도구의 범위는 봇의 채널 권한이 정한다. 봇이 볼 수 있는 비공개 채널의 내용도 운영팀 채널의 답변에 쓰일 수 있으므로, 보이면 안 되는 채널에서는 봇의 `채널 보기` 권한을 뺀다. 메시지가 왔을 때 필요하면 찾아보며, 주기적으로 다른 채널을 읽지는 않는다.
+
+노션은 기본으로 읽기만 한다. 쓰기를 켜려면 `OPS_AGENT_NOTION_WRITE=true`를 넣고 노션 연동에도 콘텐츠 입력·업데이트 권한을 준다. 켜도 페이지를 삭제·보관·이동하는 기능은 없다. "요청했을 때만 쓴다"는 코드가 아니라 프롬프트의 규칙이므로, 수정하면 안 되는 페이지는 연동에 공유하지 않거나 `agent_notion_token`으로 권한이 좁은 연동을 따로 쓴다.
+
+## 설정
+
+| 환경변수 | 기본값 | 설명 |
+|---|---|---|
+| `OPS_AGENT_ENABLED` | `false` (`enabled` 이미지는 `true`) | 이 기능을 켠다. |
+| `OPS_AGENT_CHANNEL_ID` | `admin_2026_channel_id` 파일 | 다른 채널에서 시험할 때 지정한다. |
+| `OPS_AGENT_MODEL` | `~anthropic/claude-haiku-latest` | OpenRouter 모델 ID. 도구 호출을 지원해야 한다. 이 별칭은 최신 Claude Haiku를 가리킨다. Anthropic 모델에는 프롬프트 캐시를 요청한다. |
+| `OPS_AGENT_DM_ONLY` | `false` (`enabled` 이미지는 `true`) | 시험 모드. 사용자 ID가 없으면 채널로 넘어가지 않고 이 기능을 끈다. |
+| `OPS_AGENT_DM_USER_ID` | `discord_test_user` 파일 | 시험 모드에서 답할 사람의 Discord 사용자 ID |
+| `OPS_AGENT_NOTION_WRITE` | `false` | 노션에 쓰는 도구를 켠다. |
+| `NOTION_MEETING_DATA_SOURCE_ID` | 없음 | 회의록 데이터베이스의 ID 또는 데이터 소스 ID. TODO 리마인더와 같은 값이다. 없으면 에이전트가 제목으로 찾아 기억한다. |
+| `OPS_AGENT_SECRET_DIRECTORY` | `/var/run/secrets/discord-bot` | 아래 파일이 있는 디렉터리 |
+
+| Secret 파일 | 필수 | 설명 |
+|---|---|---|
+| `admin_2026_channel_id` | 예 (`OPS_AGENT_CHANNEL_ID`가 없을 때) | 기존 운영팀 채널 ID |
+| `discord_test_user` | 시험 모드에서만 | 답할 사람의 Discord 사용자 ID(숫자) |
+| `agent_openrouter_key` | 예 | 기존 에이전트용 OpenRouter 키 |
+| `agent_notion_token` 또는 `notion_token` | 예 | 앞의 것이 있으면 우선한다. 연동에 읽을 페이지를 공유해야 하고, 쓰려면 콘텐츠 입력·업데이트 권한이 필요하다. |
+| `cloudflare_account_id`, `cloudflare_kv_namespace_id`, `cloudflare_kv_token` | 아니요 | 기억 저장소. 셋을 함께 넣는다. 토큰 권한은 해당 계정의 `Workers KV Storage: Edit`이다. |
+
+모두 기존 Vault의 `discord-bot` JSON 시크릿에 필드를 추가하면 마운트된다. 필수 값이 없거나 Cloudflare 값이 일부만 있으면 이유를 `[opsagent] disabled`로 로그에 남기고 이 기능만 끈 채 봇을 시작한다. 이때 운영팀 채널의 멘션은 OpenCode 에이전트가 처리한다.
+
+Cloudflare 값이 셋 다 없으면 기억을 메모리에만 두고 재시작 때 잃는다. 에이전트는 기억할 때 이 사실을 안내받는다.
+
+## 저장과 외부 전송
+
+- KV 키는 `ops/memory`(기억과 피드백)와 `ops/summary/<채널 ID>`(긴 대화의 요약)다. 대화가 약 4만 토큰을 넘으면 요약으로 바꾸고, 최근 Discord 메시지 20개는 원문으로 남긴다.
+- 재시작하면 저장된 요약과 최근 Discord 메시지 50개로 대화를 이어 간다. 재시작하는 동안 온 메시지에는 스스로 답하지 않는다.
+- KV를 읽지 못한 동안에는 기억을 저장하지 않는다. 읽기 실패가 기존 기억을 덮어쓰지 않게 하기 위해서다.
+- **운영팀 채널의 모든 대화**와 조회한 노션 내용, 다른 채널에서 찾아본 메시지가 OpenRouter와 모델 제공자에게 전송된다. 요약과 기억은 Cloudflare에 저장된다.
+- 로그에는 채널 ID, 사용한 도구 이름, 토큰 수, 비용만 남긴다. 메시지와 노션 내용은 남기지 않는다.
+
+## 끄기
+
+배포 환경변수에 `OPS_AGENT_ENABLED=false`를 넣는다. 급할 때는 봇 역할에서 그 채널의 메시지 전송 권한을 빼면 된다. 비용은 턴마다 `[opsagent] ... cost=$`로, 마지막 요청에서 캐시로 읽은 토큰 수는 `cached_tokens`로 기록되며, OpenRouter 키에 사용 한도를 걸어 두는 것을 권장한다.
+
+## 검증
+
+`go test ./...`는 가짜 모델·노션·Discord로 끼어들기, 침묵, 멘션 응답, 조사 중 새 메시지, 기간별 회의록 탐색, 기억 복구, 쓰기 재시도를 확인한다. 실제 모델이 적절한 때에 끼어드는지는 테스트로 확인할 수 없으므로 채널에서 보며 `prompt.md`를 조정한다.

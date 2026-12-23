@@ -28,6 +28,7 @@ func TestDMReceiptRouting(t *testing.T) {
 		{"nickname tag", "<@!bot> hello", "", true, 0},
 		{"existing command exclusion", "!긁기", "", false, 0},
 		{"guild message", "hello", "guild", false, 0},
+		{"left to another feature", "excluded", "", false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, err := discordgo.New("Bot test")
@@ -41,7 +42,9 @@ func TestDMReceiptRouting(t *testing.T) {
 			if tc.mention {
 				m.Mentions = []*discordgo.User{{ID: "bot"}}
 			}
-			New().onMessageCreate(s, m)
+			h := New()
+			h.Exclude(func(m *discordgo.Message) bool { return m.Content == "excluded" })
+			h.onMessageCreate(s, m)
 			if transport.calls != tc.want {
 				t.Fatalf("receipt requests=%d, want %d", transport.calls, tc.want)
 			}
