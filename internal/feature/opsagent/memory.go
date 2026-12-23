@@ -45,12 +45,12 @@ func (v *volatile) Put(_ context.Context, key string, value []byte) error {
 const (
 	memoryKey    = "ops/memory"
 	summaryKey   = "ops/summary/"
-	maxNotes     = 150
+	maxNotes     = 100
 	maxFeedback  = 20
 	maxNoteRunes = 400
 	// Above tidyAbove notes the model merges and drops some to reach tidyTo.
-	tidyAbove = 100
-	tidyTo    = 60
+	tidyAbove = 50
+	tidyTo    = 30
 	// tidyRetry is how many more notes must arrive before another attempt.
 	tidyRetry = 10
 	backupKey = memoryKey + "/backup"
