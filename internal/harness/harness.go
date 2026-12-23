@@ -37,13 +37,17 @@ type Tool struct {
 }
 
 // Session is a conversation that continues across turns. It always holds
-// complete steps: every tool call is followed by its result.
+// complete steps: every tool call is followed by its result. System and
+// Messages should only grow while the session holds replies: an edit loses the
+// prompt cache, and signed reasoning after it is rejected.
 type Session struct {
 	ID       string
 	System   string
 	Messages []llm.Message
-	// PromptTokens is the size of the last request.
+	// PromptTokens is the size of the last request, and CachedTokens the part
+	// of it that was read from the provider's prompt cache.
 	PromptTokens int
+	CachedTokens int
 	Cost         float64
 }
 
@@ -116,10 +120,12 @@ func (l *Loop) Run(ctx context.Context, s *Session, hooks Hooks) error {
 		if err != nil {
 			return err
 		}
-		s.PromptTokens = usage.PromptTokens
+		s.PromptTokens, s.CachedTokens = usage.PromptTokens, usage.PromptDetails.CachedTokens
 		s.Cost += usage.Cost
 		if len(reply.ToolCalls) == 0 {
-			s.Messages = append(s.Messages, reply)
+			if reply.Content != "" { // Some providers reject empty messages.
+				s.Messages = append(s.Messages, reply)
+			}
 			note := ""
 			if hooks.Idle != nil {
 				note = hooks.Idle(reply.Content)
@@ -225,14 +231,18 @@ func call(ctx context.Context, tool *Tool, arguments json.RawMessage) (result Re
 }
 
 func (s *Session) elide() {
-	kept := 0
+	kept, first := 0, len(s.Messages)
 	for i := len(s.Messages) - 1; i >= 0; i-- {
 		if s.Messages[i].Role != "tool" {
 			continue
 		}
 		if kept++; kept > keepResults && len(s.Messages[i].Content) > 500 {
 			s.Messages[i].Content = elided
+			first = i
 		}
+	}
+	for i := first; i < len(s.Messages); i++ {
+		s.Messages[i].DropSignedReasoning()
 	}
 }
 

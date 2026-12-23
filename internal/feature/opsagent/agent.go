@@ -98,6 +98,7 @@ type room struct {
 
 	// The fields below belong to the room's single worker.
 	session  *harness.Session
+	notes    string // the memory the session has been told about
 	failures int
 }
 
@@ -341,12 +342,22 @@ func (h *Handler) turn(r *room) {
 	defer t.stopTyping()
 	started := h.now()
 	first := ""
+	notes, notesErr := h.memory.render(ctx)
+	if notesErr != nil {
+		log.Printf("[opsagent] load memory: %v", notesErr)
+	}
 	if r.session == nil {
 		// Load history before draining so it can end where the inbox begins.
 		first = h.background(ctx, r)
 		r.session = h.newSession(r)
 	}
-	r.session.System = h.system(ctx, r)
+	if !slices.ContainsFunc(r.session.Messages, func(m llm.Message) bool { return m.Role == "assistant" }) {
+		r.session.System, r.notes = h.system(r, notes, notesErr), notes
+	} else if notesErr == nil {
+		// Changing the system prompt under earlier replies would break them.
+		first += notesChange(r.notes, notes)
+		r.notes = notes
+	}
 	r.session.Messages = append(r.session.Messages, llm.Message{Role: "user", Content: first + t.drain()})
 	loop := &harness.Loop{Model: h.Model, Tools: t.tools(), MaxSteps: maxSteps, Reserve: turnReserve, ElideTokens: elideTokens}
 	steps, cost := 0, r.session.Cost
@@ -362,8 +373,8 @@ func (h *Handler) turn(r *room) {
 		Idle: func(text string) string { return t.idle(ctx, text) },
 	})
 	t.stopTyping()
-	log.Printf("[opsagent] channel=%s turn done: called=%t spoke=%t steps=%d prompt_tokens=%d cost=$%.4f elapsed=%s err=%v",
-		r.id, t.called, t.spoke, steps, r.session.PromptTokens, r.session.Cost-cost, h.now().Sub(started).Round(time.Second), err)
+	log.Printf("[opsagent] channel=%s turn done: called=%t spoke=%t steps=%d prompt_tokens=%d cached_tokens=%d cost=$%.4f elapsed=%s err=%v",
+		r.id, t.called, t.spoke, steps, r.session.PromptTokens, r.session.CachedTokens, r.session.Cost-cost, h.now().Sub(started).Round(time.Second), err)
 	if err != nil {
 		h.failed(r, t, err)
 		return
@@ -488,7 +499,7 @@ func (h *Handler) background(ctx context.Context, r *room) string {
 	return s.String()
 }
 
-func (h *Handler) system(ctx context.Context, r *room) string {
+func (h *Handler) system(r *room, notes string, notesErr error) string {
 	var s strings.Builder
 	s.WriteString(prompt)
 	if h.MeetingDatabase != "" {
@@ -497,16 +508,40 @@ func (h *Handler) system(ctx context.Context, r *room) string {
 	if r.id != h.ChannelID {
 		s.WriteString("\nThis conversation is a thread of the operations channel.\n")
 	}
-	notes, err := h.memory.render(ctx)
-	if err != nil {
-		log.Printf("[opsagent] load memory: %v", err)
+	if notesErr != nil {
 		notes = "(지금은 기억을 불러올 수 없습니다.)\n"
-	}
-	if notes == "" {
+	} else if notes == "" {
 		notes = "(아직 없음)\n"
 	}
-	s.WriteString("\n# Your memory\n\nNotes you saved earlier, as `(id, date) text`. They may be outdated; fix wrong ones with `forget` and `remember`.\n\n" + notes)
+	s.WriteString("\n# Your memory\n\nNotes you saved earlier, as `(id, date) text`. They may be outdated; fix wrong ones with `forget` and `remember`. Later changes to this list are announced in the conversation.\n\n" + notes)
 	return s.String()
+}
+
+// notesChange describes how the rendered memory changed since the session saw it.
+func notesChange(before, after string) string {
+	old, current := strings.Split(before, "\n"), strings.Split(after, "\n")
+	var added, removed strings.Builder
+	for _, line := range current {
+		if line != "" && !slices.Contains(old, line) {
+			added.WriteString(line + "\n")
+		}
+	}
+	for _, line := range old {
+		if line != "" && !slices.Contains(current, line) {
+			removed.WriteString(line + "\n")
+		}
+	}
+	text := ""
+	if added.Len() > 0 {
+		text += "[시스템] 새로 저장된 기억:\n" + added.String()
+	}
+	if removed.Len() > 0 {
+		text += "[시스템] 지워진 기억이니 더는 쓰지 마세요:\n" + removed.String()
+	}
+	if text != "" {
+		text += "\n"
+	}
+	return text
 }
 
 // send posts text and returns the ID of its first message. It never pings.

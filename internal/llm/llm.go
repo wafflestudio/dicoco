@@ -59,6 +59,28 @@ type Usage struct {
 	PromptTokens     int     `json:"prompt_tokens"`
 	CompletionTokens int     `json:"completion_tokens"`
 	Cost             float64 `json:"cost"`
+	PromptDetails    struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+// DropSignedReasoning removes reasoning that its provider only accepts after
+// the exact history it was written for. Call it for messages that follow an
+// edited one. Unsigned reasoning is kept, since some models require it back.
+func (m *Message) DropSignedReasoning() {
+	var details []struct {
+		Format    string `json:"format"`
+		Signature string `json:"signature"`
+	}
+	if json.Unmarshal(m.ReasoningDetails, &details) != nil {
+		return
+	}
+	for _, detail := range details {
+		if detail.Signature != "" || strings.HasPrefix(detail.Format, "anthropic") {
+			m.ReasoningDetails = nil
+			return
+		}
+	}
 }
 
 type Client struct {
@@ -89,6 +111,10 @@ func (e *apiError) retryable() bool {
 // generations are errors, never partial answers.
 func (c *Client) Complete(ctx context.Context, request Request) (Message, Usage, error) {
 	body := map[string]any{"model": c.model, "messages": request.Messages, "max_completion_tokens": 16000}
+	if strings.HasPrefix(strings.TrimPrefix(c.model, "~"), "anthropic/") {
+		// Unlike most providers, Anthropic caches prompts only on request.
+		body["cache_control"] = map[string]string{"type": "ephemeral"}
+	}
 	if request.SessionID != "" {
 		body["session_id"] = request.SessionID
 	}

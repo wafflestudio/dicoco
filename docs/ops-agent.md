@@ -37,7 +37,7 @@
 |---|---|---|
 | `OPS_AGENT_ENABLED` | `false` (`enabled` 이미지는 `true`) | 이 기능을 켠다. |
 | `OPS_AGENT_CHANNEL_ID` | `admin_2026_channel_id` 파일 | 다른 채널에서 시험할 때 지정한다. |
-| `OPS_AGENT_MODEL` | `~deepseek/deepseek-flash-latest` | OpenRouter 모델 ID. 도구 호출을 지원해야 한다. |
+| `OPS_AGENT_MODEL` | `~anthropic/claude-haiku-latest` | OpenRouter 모델 ID. 도구 호출을 지원해야 한다. 이 별칭은 최신 Claude Haiku를 가리킨다. Anthropic 모델에는 프롬프트 캐시를 요청한다. |
 | `NOTION_MEETING_DATA_SOURCE_ID` | 없음 | 회의록 데이터베이스의 ID 또는 데이터 소스 ID. TODO 리마인더와 같은 값이다. 없으면 에이전트가 제목으로 찾아 기억한다. |
 | `OPS_AGENT_SECRET_DIRECTORY` | `/var/run/secrets/discord-bot` | 아래 파일이 있는 디렉터리 |
 
@@ -62,7 +62,7 @@ Cloudflare 값이 셋 다 없으면 기억을 메모리에만 두고 재시작 �
 
 ## 끄기
 
-배포 환경변수에 `OPS_AGENT_ENABLED=false`를 넣는다. 급할 때는 봇 역할에서 그 채널의 메시지 전송 권한을 빼면 된다. 비용은 턴마다 `[opsagent] ... cost=$`로 기록되며, OpenRouter 키에 사용 한도를 걸어 두는 것을 권장한다.
+배포 환경변수에 `OPS_AGENT_ENABLED=false`를 넣는다. 급할 때는 봇 역할에서 그 채널의 메시지 전송 권한을 빼면 된다. 비용은 턴마다 `[opsagent] ... cost=$`로, 마지막 요청에서 캐시로 읽은 토큰 수는 `cached_tokens`로 기록되며, OpenRouter 키에 사용 한도를 걸어 두는 것을 권장한다.
 
 ## 검증
 

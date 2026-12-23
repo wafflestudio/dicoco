@@ -103,13 +103,17 @@ func TestElideAndCompact(t *testing.T) {
 	l := Loop{Model: model, MaxSteps: 1, ElideTokens: 10}
 	s := &Session{PromptTokens: 11}
 	for range keepResults + 1 {
-		s.Messages = append(s.Messages, llm.Message{Role: "tool", Content: strings.Repeat("x", 600)})
+		s.Messages = append(s.Messages, llm.Message{Role: "assistant", ReasoningDetails: json.RawMessage(`[{"signature":"s"}]`)},
+			llm.Message{Role: "tool", Content: strings.Repeat("x", 600)})
 	}
 	if err := l.Run(context.Background(), s, Hooks{}); err != nil {
 		t.Fatal(err)
 	}
-	if s.Messages[0].Content != elided || s.Messages[1].Content == elided {
+	if s.Messages[1].Content != elided || s.Messages[3].Content == elided {
 		t.Fatal("only the oldest result should be elided")
+	}
+	if s.Messages[0].ReasoningDetails == nil || s.Messages[2].ReasoningDetails != nil {
+		t.Fatal("signed reasoning must be dropped exactly after the edited result")
 	}
 	summary, err := l.Compact(context.Background(), s)
 	if err != nil || summary != "요약" || len(s.Messages) != 0 || s.PromptTokens != 0 || !model.requests[1].NoToolCalls {

@@ -268,6 +268,27 @@ func TestMemorySummaryAndReset(t *testing.T) {
 	}
 }
 
+func TestHistoryOnlyGrowsWhenMemoryChanges(t *testing.T) {
+	f := setup(t, Config{}, call("remember", `{"text":"첫 기억"}`, "pass", `{}`), call("forget", `{"id":1}`, "pass", `{}`), call("pass", `{}`))
+	for range 3 {
+		f.receive("안녕")
+	}
+	for i := 1; i < 3; i++ {
+		before, after := f.model.requests[i-1].Messages, f.model.requests[i].Messages
+		for j := range before {
+			if before[j].Content != after[j].Content {
+				t.Fatalf("request %d changed message %d: %q -> %q", i, j, before[j].Content, after[j].Content)
+			}
+		}
+	}
+	if got := f.model.input(1); !strings.Contains(got, "새로 저장된 기억:\n- (1, ") {
+		t.Fatal(got)
+	}
+	if got := f.model.input(2); !strings.Contains(got, "지워진 기억") || !strings.Contains(got, "첫 기억") {
+		t.Fatal(got)
+	}
+}
+
 type brokenStore struct{ puts int }
 
 func (b *brokenStore) Get(context.Context, string) ([]byte, error) { return nil, errors.New("down") }

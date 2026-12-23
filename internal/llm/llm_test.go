@@ -65,3 +65,27 @@ func TestCompleteRejectsPartialAndInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheControlOnlyForAnthropic(t *testing.T) {
+	for model, want := range map[string]bool{"~anthropic/claude-haiku-latest": true, "anthropic/x": true, "deepseek/x": false} {
+		c, requests := testClient(t, `200 {"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens_details":{"cached_tokens":5}}}`)
+		c.model = model
+		_, usage, err := c.Complete(context.Background(), Request{})
+		if _, got := (*requests)[0]["cache_control"]; err != nil || got != want || usage.PromptDetails.CachedTokens != 5 {
+			t.Errorf("%s: cache_control=%t usage=%+v err=%v", model, got, usage, err)
+		}
+	}
+}
+
+func TestDropSignedReasoning(t *testing.T) {
+	for details, dropped := range map[string]bool{
+		`[{"type":"reasoning.text","text":"","signature":"s"}]`:                      true,
+		`[{"type":"reasoning.encrypted","data":"d","format":"anthropic-claude-v1"}]`: true,
+		`[{"type":"reasoning.text","text":"r","signature":null}]`:                    false,
+	} {
+		m := Message{ReasoningDetails: json.RawMessage(details)}
+		if m.DropSignedReasoning(); (m.ReasoningDetails == nil) != dropped {
+			t.Errorf("%s: %s", details, m.ReasoningDetails)
+		}
+	}
+}
