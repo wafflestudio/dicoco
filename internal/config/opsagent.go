@@ -13,8 +13,8 @@ import (
 
 const (
 	secretDirectory = "/var/run/secrets/discord-bot"
-	// DefaultOpsAgentModel is an OpenRouter alias for the newest Claude Haiku.
-	DefaultOpsAgentModel = "~anthropic/claude-haiku-latest"
+	// DefaultOpsAgentModel is an OpenRouter alias for the newest DeepSeek Flash.
+	DefaultOpsAgentModel = "~deepseek/deepseek-flash-latest"
 )
 
 // OpsAgent configures the always-on assistant of the operations channel.

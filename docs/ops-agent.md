@@ -41,7 +41,7 @@ Discord 도구의 범위는 봇의 채널 권한이 정한다. 봇이 볼 수 �
 |---|---|---|
 | `OPS_AGENT_ENABLED` | `false` (`enabled` 이미지는 `true`) | 이 기능을 켠다. |
 | `OPS_AGENT_CHANNEL_ID` | `admin_2026_channel_id` 파일 | 다른 채널에서 시험할 때 지정한다. |
-| `OPS_AGENT_MODEL` | `~anthropic/claude-haiku-latest` | OpenRouter 모델 ID. 도구 호출을 지원해야 한다. 이 별칭은 최신 Claude Haiku를 가리킨다. Anthropic 모델에는 프롬프트 캐시를 요청한다. |
+| `OPS_AGENT_MODEL` | `~deepseek/deepseek-flash-latest` | OpenRouter 모델 ID. 도구 호출을 지원해야 한다. 이 별칭은 최신 DeepSeek Flash를 가리킨다. 요청을 처리하는 업체는 OpenRouter가 고르므로 데이터 보관 정책은 OpenRouter 계정 설정에서 제한한다. `~anthropic/claude-haiku-latest`로 바꿀 수도 있으며, Anthropic 모델에는 프롬프트 캐시를 요청한다. |
 | `OPS_AGENT_DM_ONLY` | `false` | 시험 모드. 운영팀 채널에는 답하지 않고 지정한 사람의 DM에서만 답한다. 사용자 ID가 없으면 채널로 넘어가지 않고 이 기능을 끈다. |
 | `OPS_AGENT_DM_USER_ID` | `discord_test_user` 파일 | 운영팀 채널과 함께 DM으로도 답할 사람의 Discord 사용자 ID. 없거나 잘못되면 DM에는 답하지 않는다. |
 | `OPS_AGENT_NOTION_WRITE` | `false` | 노션에 쓰는 도구를 켠다. |
