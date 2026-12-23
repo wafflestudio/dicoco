@@ -4,6 +4,8 @@
 
 기본 모델은 OpenRouter의 `~deepseek/deepseek-flash-latest`이다. 이 별칭은 최신 DeepSeek Flash 모델을 가리키며 실제 요청을 처리한 모델의 요금이 적용된다. OpenCode 전체 ID는 `openrouter/~deepseek/deepseek-flash-latest`이다. 에이전트 전용 OpenRouter 키를 사용하며, ops reminder의 `openrouter_key`와는 별개다.
 
+운영팀 채널(`admin_2026_channel_id`)과 그 스레드는 [운영팀 에이전트](ops-agent.md)가 켜져 있으면 그쪽에서 답한다. 이 문서는 나머지 채널의 멘션 기반 에이전트를 설명한다.
+
 ## 실행 구조와 사용법
 
 ```text
@@ -66,6 +68,7 @@
 | `OPENCODE_DIRECTORY` | 로컬 현재 디렉터리, 이미지 `/workspace/dicoco` | **OpenCode가 실행되는 환경 기준** 조사 대상 디렉터리. 로컬에서는 절대 경로로 변환한다. 외부 서버를 사용할 때도 그 서버의 절대 경로를 넣는다. |
 | `OPENCODE_BINARY` | `opencode` | 봇이 실행할 OpenCode 2 실행 파일 경로. 이미지에는 빌드 시점의 공식 최신 v2가 설치된다. |
 | `OPENCODE_MODEL` | 로컬 없음, 이미지 `openrouter/~deepseek/deepseek-flash-latest` | 봇 시작 시 선택할 모델의 전체 ID (`제공자ID/모델ID`). 유료 모델도 지정할 수 있다. OpenCode는 시작 직후 잠시 모델 목록이 비어 있으므로 최대 30초까지 기다린다. 도구 호출이 가능한 활성 모델이 아니면 시작을 실패 처리한다. 비우면 OpenCode 기본값을 사용한다. |
+| `AGENT_SHELL` | 로컬 없음, 이미지 `/usr/local/libexec/agent-shell` | OpenCode가 명령을 실행할 제한 셸. 비우면 시스템 셸을 쓴다. 로컬 OpenCode에만 적용된다. |
 | `OPENROUTER_API_KEY_FILE` | `/var/run/secrets/discord-bot/agent_openrouter_key` | 에이전트 전용 OpenRouter 키 파일. 봇이 읽어 로컬 OpenCode에 `OPENROUTER_API_KEY`로 전달한다. 기본 경로에 파일이 없으면 키 없이 시작하고, 직접 지정한 경로가 없거나 파일이 비어 있으면 시작을 실패 처리한다. `OPENCODE_URL`(외부 서버)과는 함께 쓸 수 없다. |
 | `OPENCODE_URL` | 없음 | 비우면 봇이 로컬 OpenCode를 시작한다. 이미 띄운 서버를 쓰려는 경우에만 URL을 지정한다. 이 경우 서버 시작·종료는 외부에서 관리한다. |
 | `OPENCODE_PASSWORD_FILE` | 없음 | 외부 서버의 비밀번호 파일. `OPENCODE_URL`과 함께 사용하며 Basic 인증의 사용자 이름은 `opencode`다. 봇이 시작하는 로컬 서버는 비밀번호를 자동으로 받으므로 설정하지 않는다. |
@@ -215,6 +218,7 @@ OpenCode가 `gh pr view`, `gh pr diff`, `gh api --method GET`으로 관련 자�
 
 검증기는 같은 컨테이너에서 명령을 실행할 때만 잠깐 동작하며 별도 서비스나 설정은 필요 없다. Docker 이미지의 검증된 `gh`와 OpenCode 허용 규칙을 함께 사용해야 한다. 로컬 설치의 일반 `gh`나 외부 OpenCode 서버에는 이 검증기가 자동 적용되지 않는다.
 파일 읽기·glob·grep·웹 검색과 `rg`, `grep`, `cat`, `ls`, `jq`, `sort`, `head`, `tail` 등 조회·텍스트 처리 명령, Git 조회 명령을 허용한다. 이 명령들은 파이프로 조합할 수 있다. `sort`는 표준 입력에서 기본 정렬·`-r`·`-n`·`-nr`·`-rn`·`-u`와 `-k1`~`-k20` 뒤의 해당 옵션 조합을 허용한다. 파일 출력·외부 프로그램 실행 옵션은 허용하지 않는다. `git grep` 대신 `rg`/`grep`을 사용한다. GitHub 게시 요청 여부와 COMMENT 리뷰 정책은 에이전트 지침으로 전달한다. 수정·서브에이전트·MCP·프로젝트 밖 접근은 허용하지 않는다. 대상 코드를 실행해서 테스트하지는 않는다.
+OpenCode의 셸 규칙은 명령의 글자만 비교하므로 리다이렉션, 변수, 환경변수 출력까지 막지는 못한다. 그래서 이미지에서는 셸 자체를 `cmd/agent-shell`로 바꿨다. 이 셸은 bash 문법을 직접 해석하며, 정해진 프로그램만 실행하고, 변수까지 풀린 실제 인자를 기준으로 `OPENCODE_DIRECTORY` 밖의 파일 접근과 모든 파일 쓰기(`/dev/null` 제외)를 거부하고, OpenRouter 키를 포함한 봇의 환경변수를 넘기지 않는다. 허용 프로그램은 `internal/shellguard`에 있으며, 새 명령을 허용하려면 OpenCode 규칙과 이 목록을 함께 고친다.
 OpenCode의 도구 권한은 실행 시 검사되는 규칙이며 프롬프트와 별개다. 다만 셸 분석을 포함한 애플리케이션 권한이므로 OS 샌드박스와 같은 격리를 보장하지는 않는다.
 웹 검색은 OpenCode와 해당 제공자의 실제 지원 상태에 따라 제한될 수 있다.
 대상 코드에 없는 정보나 제공되지 않은 PR을 읽은 것처럼 답하지 않도록 지침을 전달한다.

@@ -9,19 +9,23 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/wafflestudio/dicoco/internal/cloudkv"
 	"github.com/wafflestudio/dicoco/internal/config"
 	"github.com/wafflestudio/dicoco/internal/discord"
 	"github.com/wafflestudio/dicoco/internal/feature/admin/notion"
 	"github.com/wafflestudio/dicoco/internal/feature/agent"
 	"github.com/wafflestudio/dicoco/internal/feature/emoji/tada"
 	"github.com/wafflestudio/dicoco/internal/feature/ladder"
+	"github.com/wafflestudio/dicoco/internal/feature/opsagent"
 	"github.com/wafflestudio/dicoco/internal/feature/reference/dm"
 	githubpr "github.com/wafflestudio/dicoco/internal/feature/reference/github_pr"
 	"github.com/wafflestudio/dicoco/internal/feature/reference/onreaction"
 	"github.com/wafflestudio/dicoco/internal/feature/scratch"
 	"github.com/wafflestudio/dicoco/internal/feature/waffle"
 	"github.com/wafflestudio/dicoco/internal/githubauth"
+	"github.com/wafflestudio/dicoco/internal/llm"
 	"github.com/wafflestudio/dicoco/internal/monitor"
+	notionapi "github.com/wafflestudio/dicoco/internal/notion"
 	"github.com/wafflestudio/dicoco/internal/opencode"
 )
 
@@ -44,6 +48,7 @@ func Run() error {
 	// Feature registration starts here.
 	discordClient.Register(dm.New())
 	var agentHandler *agent.Handler
+	var engine *opencode.Client
 	if cfg.AgentEnabled {
 		var engineEnvironment []string
 		if cfg.GitHubAppID != "" {
@@ -67,7 +72,9 @@ func Run() error {
 			}
 			engineEnvironment = append(engineEnvironment, "OPENROUTER_API_KEY="+cfg.OpenRouterAPIKey)
 		}
-		var engine *opencode.Client
+		if cfg.AgentShell != "" {
+			engineEnvironment = append(engineEnvironment, "SHELL="+cfg.AgentShell, "DICOCO_SHELL_ROOT="+cfg.OpenCodeDirectory)
+		}
 		if cfg.OpenCodeURL == "" {
 			var closeEngine func()
 			engine, closeEngine, err = opencode.Start(ctx, cfg.OpenCodeBinary, cfg.OpenCodeDirectory, engineEnvironment...)
@@ -98,6 +105,20 @@ func Run() error {
 		agentHandler = agent.New(engine)
 		agentHandler.SetModel(cfg.OpenCodeModel)
 		discordClient.Register(agentHandler)
+	}
+	// The operations agent must not keep the other features from starting.
+	opsConfig, err := config.LoadOpsAgent()
+	if err != nil {
+		log.Printf("[opsagent] disabled, configuration is incomplete: %v", err)
+	}
+	if opsConfig != nil {
+		opsHandler, stopOps := newOpsAgent(ctx, opsConfig, engine)
+		// Runs before the OpenCode shutdown registered above.
+		defer stopOps()
+		discordClient.Register(opsHandler)
+		if agentHandler != nil {
+			agentHandler.Exclude(opsHandler.InScope)
+		}
 	}
 	var scratchHandler *scratch.Handler
 	var waffleHandler *waffle.Handler
@@ -151,4 +172,26 @@ func Run() error {
 	log.Println("stopping bot")
 
 	return discordClient.Close()
+}
+
+func newOpsAgent(ctx context.Context, cfg *config.OpsAgent, engine *opencode.Client) (*opsagent.Handler, func()) {
+	options := opsagent.Config{
+		ChannelID:       cfg.ChannelID,
+		Model:           llm.New(cfg.OpenRouterKey, cfg.Model),
+		Notion:          notionapi.New(cfg.NotionToken),
+		MeetingDatabase: cfg.MeetingDatabase,
+	}
+	// Nil pointers must not become non-nil interfaces.
+	if engine != nil {
+		options.Code = engine
+	}
+	if cfg.CloudflareToken != "" {
+		options.Store = cloudkv.New(cfg.CloudflareAccountID, cfg.CloudflareNamespaceID, cfg.CloudflareToken)
+	} else {
+		log.Print("[opsagent] no Cloudflare KV secrets: memory is lost on restart")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	handler := opsagent.New(ctx, options)
+	log.Printf("[opsagent] enabled channel=%s model=%s", cfg.ChannelID, cfg.Model)
+	return handler, func() { cancel(); handler.Wait() }
 }

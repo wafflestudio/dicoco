@@ -20,12 +20,15 @@ type Config struct {
 	AgentEnabled     bool
 	AgentOnly        bool
 	// AgentPRReview turns on automatic GitHub reviews of PR links shared in Discord.
-	AgentPRReview        bool
-	OpenCodeURL          string
-	OpenCodePassword     string
-	OpenCodeDirectory    string
-	OpenCodeBinary       string
-	OpenCodeModel        string
+	AgentPRReview     bool
+	OpenCodeURL       string
+	OpenCodePassword  string
+	OpenCodeDirectory string
+	OpenCodeBinary    string
+	OpenCodeModel     string
+	// AgentShell is the restricted shell OpenCode runs commands with. Empty
+	// keeps the system shell, whose limits are only OpenCode's text patterns.
+	AgentShell           string
 	OpenRouterAPIKey     string
 	GitHubAppID          string
 	GitHubPrivateKeyFile string
@@ -55,6 +58,7 @@ func Load() (Config, error) {
 		OpenCodeURL:       os.Getenv("OPENCODE_URL"),
 		OpenCodeDirectory: os.Getenv("OPENCODE_DIRECTORY"),
 		OpenCodeBinary:    os.Getenv("OPENCODE_BINARY"),
+		AgentShell:        os.Getenv("AGENT_SHELL"),
 		OpenCodeModel:     strings.TrimSpace(os.Getenv("OPENCODE_MODEL")),
 	}
 	if value := os.Getenv("AGENT_ENABLED"); value != "" {

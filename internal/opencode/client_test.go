@@ -70,6 +70,43 @@ func TestTurnProtocol(t *testing.T) {
 	}
 }
 
+func TestCreateReadOnlyDeniesPublishingLast(t *testing.T) {
+	var body struct {
+		Permissions []rule `json:"permissions"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/session" {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		_, _ = w.Write([]byte(`{"data":{"id":"s"}}`))
+	}))
+	defer srv.Close()
+	c, _ := New(srv.URL, "test", "/workspace")
+	if _, err := c.CreateReadOnly(context.Background(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	// The last matching rule wins, so the denials must follow every allow rule.
+	n := len(body.Permissions)
+	if n != len(agentRules())+3 {
+		t.Fatalf("%d rules", n)
+	}
+	for _, r := range body.Permissions[n-3:] {
+		if r.Effect != "deny" {
+			t.Fatalf("rule %+v", r)
+		}
+	}
+}
+
+func TestAskRunsOneTurnAtATime(t *testing.T) {
+	c, _ := New("http://127.0.0.1:1", "test", "/workspace")
+	c.turns <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := c.Ask(ctx, "s", "1", "q"); err != context.DeadlineExceeded {
+		t.Fatalf("second turn did not wait: %v", err)
+	}
+}
+
 func TestAnswerRejectsFailedAndOldTurns(t *testing.T) {
 	for _, body := range []string{
 		`{"data":[{"type":"idle","outcome":"failed"},{"type":"assistant","content":[{"type":"text","text":"no bugs"}]},{"id":"input","type":"user"}],"cursor":{}}`,

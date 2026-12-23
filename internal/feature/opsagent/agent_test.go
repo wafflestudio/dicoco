@@ -1,0 +1,425 @@
+package opsagent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/bwmarrin/discordgo"
+	"github.com/wafflestudio/dicoco/internal/llm"
+	"github.com/wafflestudio/dicoco/internal/notion"
+)
+
+const (
+	channel = "100"
+	bot     = "999"
+)
+
+type fakeDiscord struct {
+	mu        sync.Mutex
+	sent      []*discordgo.MessageSend
+	reactions []string
+	typing    int
+	history   []*discordgo.Message
+	guild     string
+}
+
+func (f *fakeDiscord) Channel(id string, _ ...discordgo.RequestOption) (*discordgo.Channel, error) {
+	return &discordgo.Channel{ID: id, GuildID: f.guild, Name: "ch" + id}, nil
+}
+func (f *fakeDiscord) ChannelMessage(_, id string, _ ...discordgo.RequestOption) (*discordgo.Message, error) {
+	return &discordgo.Message{ID: id, Content: "봇이 한 말", Author: &discordgo.User{ID: bot, Bot: true}}, nil
+}
+func (f *fakeDiscord) ChannelMessages(string, int, string, string, string, ...discordgo.RequestOption) ([]*discordgo.Message, error) {
+	return f.history, nil
+}
+func (f *fakeDiscord) ChannelMessageSendComplex(_ string, m *discordgo.MessageSend, _ ...discordgo.RequestOption) (*discordgo.Message, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, m)
+	return &discordgo.Message{ID: "s1"}, nil
+}
+func (f *fakeDiscord) MessageReactionAdd(_, id, emoji string, _ ...discordgo.RequestOption) error {
+	f.reactions = append(f.reactions, id+emoji)
+	return nil
+}
+func (f *fakeDiscord) ChannelTyping(string, ...discordgo.RequestOption) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.typing++
+	return nil
+}
+
+func (f *fakeDiscord) texts() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var all []string
+	for _, m := range f.sent {
+		all = append(all, m.Content)
+	}
+	return strings.Join(all, "\n")
+}
+
+type step func(request llm.Request) (llm.Message, error)
+
+// fakeModel plays one step per call and passes silently when it runs out.
+type fakeModel struct {
+	mu       sync.Mutex
+	steps    []step
+	requests []llm.Request
+	tokens   int
+}
+
+func (f *fakeModel) Complete(_ context.Context, request llm.Request) (llm.Message, llm.Usage, error) {
+	f.mu.Lock()
+	next := call("pass", `{}`)
+	f.requests = append(f.requests, request)
+	if len(f.steps) > 0 {
+		next, f.steps = f.steps[0], f.steps[1:]
+	}
+	f.mu.Unlock()
+	m, err := next(request)
+	return m, llm.Usage{PromptTokens: f.tokens}, err
+}
+
+// input returns the last message of request i.
+func (f *fakeModel) input(i int) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.requests[i].Messages[len(f.requests[i].Messages)-1].Content
+}
+
+func call(pairs ...string) step {
+	return func(llm.Request) (llm.Message, error) {
+		m := llm.Message{Role: "assistant"}
+		for i := 0; i < len(pairs); i += 2 {
+			m.ToolCalls = append(m.ToolCalls, llm.ToolCall{ID: fmt.Sprint(i), Type: "function", Function: llm.FunctionCall{Name: pairs[i], Arguments: pairs[i+1]}})
+		}
+		return m, nil
+	}
+}
+
+func say(text string) step {
+	data, _ := json.Marshal(map[string]string{"text": text})
+	return call("say", string(data))
+}
+
+func write(text string) step {
+	return func(llm.Request) (llm.Message, error) { return llm.Message{Role: "assistant", Content: text}, nil }
+}
+
+func fail(llm.Request) (llm.Message, error) { return llm.Message{}, errors.New("down") }
+
+type fixture struct {
+	*Handler
+	discord *fakeDiscord
+	model   *fakeModel
+	next    int
+}
+
+func setup(t *testing.T, config Config, steps ...step) *fixture {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	model := &fakeModel{steps: steps}
+	config.ChannelID, config.Model = channel, model
+	h := New(ctx, config)
+	d := &fakeDiscord{guild: "g"}
+	h.discord = d
+	h.inScope = func(id string) bool { return id == channel || id == "200" }
+	h.now = func() time.Time { return time.Date(2026, 12, 23, 3, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { cancel(); h.Wait() })
+	return &fixture{Handler: h, discord: d, model: model, next: 1000}
+}
+
+func (f *fixture) message(text string, change ...func(*discordgo.Message)) *discordgo.Message {
+	f.next++
+	m := &discordgo.Message{ID: fmt.Sprint(f.next), ChannelID: channel, GuildID: "g", Content: text, Timestamp: f.now(),
+		Author: &discordgo.User{ID: "1", Username: "hong", GlobalName: "홍길동"}}
+	for _, c := range change {
+		c(m)
+	}
+	return m
+}
+
+func mention(m *discordgo.Message) {
+	m.Content = "<@" + bot + "> " + m.Content
+	m.Mentions = []*discordgo.User{{ID: bot, Username: "dicoco"}}
+}
+
+func (f *fixture) receive(text string, change ...func(*discordgo.Message)) {
+	f.onMessage(bot, f.message(text, change...))
+	f.Wait()
+}
+
+func TestAnswersWithoutMentionOrStaysSilent(t *testing.T) {
+	f := setup(t, Config{}, say("12월 28일이에요."), call("pass", `{"reason":"잡담"}`))
+	f.discord.history = []*discordgo.Message{f.message("둘째"), f.message("첫째")}
+	f.receive("MT 언제였죠?")
+	f.receive("ㅋㅋㅋ")
+	if f.discord.texts() != "12월 28일이에요." || f.discord.typing != 0 {
+		t.Fatalf("%q typing=%d", f.discord.texts(), f.discord.typing)
+	}
+	if f.discord.sent[0].AllowedMentions == nil || len(f.discord.sent[0].AllowedMentions.Parse) != 0 {
+		t.Fatal("messages must not ping")
+	}
+	first := f.model.input(0)
+	if !strings.Contains(first, "2026-12-23(수) 12:00") || !strings.Contains(first, "홍길동 #1003: MT 언제였죠?") || strings.Index(first, "첫째") > strings.Index(first, "둘째") || strings.Contains(first, "직접 불렀") {
+		t.Fatalf("input:\n%s", first)
+	}
+	if second := f.model.input(1); strings.Contains(second, "첫째") || !strings.Contains(second, "ㅋㅋㅋ") {
+		t.Fatalf("second turn repeats history:\n%s", second)
+	}
+}
+
+func TestIgnoresOutOfScopeCommandsAndBots(t *testing.T) {
+	f := setup(t, Config{})
+	f.receive("x", func(m *discordgo.Message) { m.ChannelID = "300" })
+	f.receive("x", func(m *discordgo.Message) { m.GuildID = "" })
+	f.receive("!사다리")
+	f.receive("입장", func(m *discordgo.Message) { m.Type = discordgo.MessageTypeGuildMemberJoin })
+	f.receive("리마인더: 예약", func(m *discordgo.Message) { m.Author.Bot = true })
+	if len(f.model.requests) != 0 {
+		t.Fatalf("%d model calls", len(f.model.requests))
+	}
+	f.receive("이거 누가 하죠?")
+	if input := f.model.input(0); !strings.Contains(input, "홍길동(봇) #1005: 리마인더: 예약") {
+		t.Fatalf("bot message is missing as context:\n%s", input)
+	}
+}
+
+func TestMentionMustBeAnswered(t *testing.T) {
+	f := setup(t, Config{}, call("pass", `{}`), say("못 찾았어요."))
+	f.receive("총무 누구야", mention)
+	if f.discord.texts() != "못 찾았어요." || !strings.Contains(f.model.input(1), "답해야 합니다") || !strings.Contains(f.model.input(0), "@디코코 총무 누구야") {
+		t.Fatalf("%q", f.discord.texts())
+	}
+	// A reply to the agent counts as calling it.
+	f = setup(t, Config{}, write("plain"), write("그냥 답"))
+	f.receive("왜?", func(m *discordgo.Message) {
+		m.Type = discordgo.MessageTypeReply
+		m.ReferencedMessage = &discordgo.Message{Content: "예산은 30만원", Author: &discordgo.User{ID: bot}}
+	})
+	if f.discord.texts() != "그냥 답" || !strings.Contains(f.model.input(0), `(↪ 디코코(나): "예산은 30만원"에 답장) 왜?`) {
+		t.Fatalf("%q\n%s", f.discord.texts(), f.model.input(0))
+	}
+}
+
+func TestPlainTextIsNotPostedUninvited(t *testing.T) {
+	f := setup(t, Config{}, write("음 이건 잡담이군"), write("침묵하겠습니다"))
+	f.receive("점심 뭐먹지")
+	if f.discord.texts() != "" || len(f.model.requests) != 2 {
+		t.Fatalf("%q", f.discord.texts())
+	}
+}
+
+func TestNewMessageDuringWorkIsSeenBeforeSpeaking(t *testing.T) {
+	var f *fixture
+	f = setup(t, Config{}, func(r llm.Request) (llm.Message, error) {
+		f.onMessage(bot, f.message("아 찾았어요 28일이네요"))
+		return say("28일이에요")(r)
+	}, call("pass", `{}`))
+	f.receive("MT 언제죠")
+	if f.discord.texts() != "" || !strings.Contains(f.model.input(1), "아 찾았어요") || len(f.model.requests) != 2 {
+		t.Fatalf("sent %q after it was already answered", f.discord.texts())
+	}
+}
+
+func TestFailures(t *testing.T) {
+	f := setup(t, Config{}, fail, fail, say("다시 됨"))
+	f.receive("잡담")
+	if f.discord.texts() != "" {
+		t.Fatal("failure of an uninvited turn must stay silent")
+	}
+	f.receive("질문", mention)
+	if !strings.Contains(f.discord.texts(), "오류가 나서") || f.rooms[channel].session != nil {
+		t.Fatalf("%q", f.discord.texts())
+	}
+	f.receive("다시", mention)
+	if !strings.HasSuffix(f.discord.texts(), "다시 됨") {
+		t.Fatalf("%q", f.discord.texts())
+	}
+}
+
+func TestMemorySummaryAndReset(t *testing.T) {
+	store := &volatile{}
+	f := setup(t, Config{Store: store}, call("remember", `{"text":"회의록은 2026 폴더"}`, "pass", `{}`), write("요약본"))
+	f.model.tokens = compactTokens + 1
+	f.receive("회의록 2026 폴더로 옮겼어요")
+	f.onReaction(bot, &discordgo.MessageReaction{UserID: "1", MessageID: "5", ChannelID: channel, GuildID: "g", Emoji: discordgo.Emoji{Name: "👎"}})
+	// A restart keeps notes, feedback and the summary.
+	g := setup(t, Config{Store: store}, call("forget", `{"id":1}`, "pass", `{}`))
+	g.receive("안녕")
+	system := g.model.requests[0].Messages[0].Content
+	if !strings.Contains(system, "(1, ") || !strings.Contains(system, "회의록은 2026 폴더") || !strings.Contains(system, "[피드백]") || !strings.Contains(g.model.input(0), "요약본") {
+		t.Fatalf("system:\n%s\ninput:\n%s", system[len(prompt):], g.model.input(0))
+	}
+	g.receive("/new", mention)
+	g.receive("또 안녕")
+	last := g.model.requests[len(g.model.requests)-1].Messages
+	if len(last) != 2 || strings.Contains(last[1].Content, "요약본") || strings.Contains(last[0].Content, "회의록은 2026 폴더") {
+		t.Fatalf("%+v", last[1:])
+	}
+}
+
+type brokenStore struct{ puts int }
+
+func (b *brokenStore) Get(context.Context, string) ([]byte, error) { return nil, errors.New("down") }
+func (b *brokenStore) Put(context.Context, string, []byte) error   { b.puts++; return nil }
+
+func TestUnreadableMemoryIsNeverOverwritten(t *testing.T) {
+	store := &brokenStore{}
+	f := setup(t, Config{Store: store}, call("remember", `{"text":"x"}`))
+	f.receive("기억해줘")
+	if store.puts != 0 || !strings.Contains(f.model.input(1), "읽지 못했습니다") {
+		t.Fatalf("puts=%d %q", store.puts, f.model.input(1))
+	}
+}
+
+type fakeCode struct{ modes []string }
+
+func (f *fakeCode) Create(context.Context, string) (string, error) {
+	f.modes = append(f.modes, "write")
+	return "s", nil
+}
+func (f *fakeCode) CreateReadOnly(context.Context, string) (string, error) {
+	f.modes = append(f.modes, "read")
+	return "s", nil
+}
+func (f *fakeCode) Ask(_ context.Context, _, _, text string) (string, error) {
+	return "답:" + text, nil
+}
+func (f *fakeCode) Interrupt(context.Context, string) error { return nil }
+
+func TestCodeAgentPublishesOnlyWhenCalled(t *testing.T) {
+	code := &fakeCode{}
+	publish := call("ask_code_agent", `{"request":"리뷰","publish":true}`)
+	f := setup(t, Config{Code: code}, publish, call("ask_code_agent", `{"request":"q"}`), call("pass", `{}`), publish, say("끝"))
+	f.receive("PR 봐야 하는데")
+	if !strings.Contains(f.model.input(1), "직접 불러") || f.model.input(2) != "답:q" {
+		t.Fatalf("%q %q", f.model.input(1), f.model.input(2))
+	}
+	f.receive("리뷰 달아줘", mention)
+	if strings.Join(code.modes, ",") != "read,write" {
+		t.Fatal(code.modes)
+	}
+	if f.discord.typing == 0 {
+		t.Fatal("no typing indicator while working on a direct request")
+	}
+}
+
+func TestDiscordReadStaysInServer(t *testing.T) {
+	f := setup(t, Config{}, call("discord_read", `{"link":"https://discord.com/channels/42/555"}`))
+	f.discord.guild = "other"
+	f.receive("이 링크 뭐예요")
+	if !strings.Contains(f.model.input(1), "이 서버의 채널이 아닙니다") {
+		t.Fatal(f.model.input(1))
+	}
+}
+
+type transport func(*http.Request) (int, string)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) {
+	status, body := f(r)
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+// fakeNotion serves a meeting database with one page per date and body.
+func fakeNotion(t *testing.T, bodies map[string]string) *notion.Client {
+	t.Helper()
+	id := func(date string) string { return "00000000-0000-0000-0000-0000" + strings.ReplaceAll(date, "-", "") }
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = transport(func(r *http.Request) (int, string) {
+		if strings.HasSuffix(r.URL.Path, "/query") {
+			var query struct {
+				Filter struct {
+					And []struct {
+						Date map[string]string `json:"date"`
+					} `json:"and"`
+				} `json:"filter"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&query)
+			var rows []string
+			for _, date := range []string{"2026-12-30", "2026-12-16", "2026-12-09", "2026-11-25"} {
+				inside := bodies[date] != ""
+				for _, f := range query.Filter.And {
+					inside = inside && (f.Date["on_or_after"] == "" || date >= f.Date["on_or_after"]) && (f.Date["on_or_before"] == "" || date <= f.Date["on_or_before"])
+				}
+				if inside {
+					rows = append(rows, fmt.Sprintf(`{"id":%q,"url":"https://notion.so/%s","last_edited_time":"2026-12-01T00:00:00Z","properties":{"이름":{"type":"title","title":[{"plain_text":"정기회의"}]},"Date":{"type":"date","date":{"start":%q}}}}`, id(date), date, date))
+				}
+			}
+			return 200, `{"results":[` + strings.Join(rows, ",") + `]}`
+		}
+		if strings.HasPrefix(r.URL.Path, "/v1/data_sources/") {
+			return 200, `{"id":"db","title":[{"plain_text":"운영 회의록"}],"properties":{"이름":{"type":"title"},"Date":{"type":"date"}}}`
+		}
+		for date, body := range bodies {
+			if strings.HasPrefix(r.URL.Path, "/v1/blocks/"+id(date)) {
+				if body == "ERROR" {
+					return 403, `{"code":"restricted_resource","message":"no access"}`
+				}
+				text, _ := json.Marshal(body)
+				return 200, `{"results":[{"id":"h","type":"heading_1","heading_1":{"rich_text":[{"plain_text":"안건"}]}},{"id":"b","type":"paragraph","paragraph":{"rich_text":[{"plain_text":` + string(text) + `}]}}]}`
+			}
+		}
+		return 404, `{"code":"object_not_found"}`
+	})
+	return notion.New("t")
+}
+
+func TestWalksMeetingNotesUntilAnswerIsFoundOrRuledOut(t *testing.T) {
+	long := strings.Repeat("다른 안건 이야기. ", 5)
+	client := fakeNotion(t, map[string]string{"2026-12-30": "-", "2026-12-16": "ERROR", "2026-12-09": long, "2026-11-25": "MT 숙소는 가평으로 결정, 담당은 홍길동. " + long})
+	f := setup(t, Config{Notion: client, MeetingDatabase: "11111111111111111111111111111111"},
+		call("notion_list", `{"from":"2026-12-01","to":"2026-12-31"}`),
+		call("notion_find", `{"words":["mt","엠티"],"from":"2026-12-01","to":"2026-12-31"}`),
+		call("notion_find", `{"words":["mt","엠티"],"from":"2026-11-01","to":"2026-11-30"}`),
+		say("가평이에요"))
+	f.receive("MT 숙소 어디로 했죠?")
+	for i, wants := range map[int][]string{
+		1: {"운영 회의록", "3개\n", "2026-12-30(아직 안 지난 날짜)", "2026-12-09 | 정기회의"},
+		2: {"페이지 3개 중 2개를 읽었고, 0개에서", "읽지 못함: 2026-12-16 정기회의", "템플릿일 수 있음): 2026-12-30 정기회의\n"},
+		3: {"페이지 1개 중 1개를 읽었고, 1개에서", "2026-11-25 정기회의 https://notion.so/2026-11-25", "가평으로 결정"},
+	} {
+		for _, want := range wants {
+			if got := f.model.input(i); !strings.Contains(got, want) {
+				t.Errorf("step %d: %q missing in\n%s", i, want, got)
+			}
+		}
+	}
+	if f.discord.texts() != "가평이에요" {
+		t.Fatal(f.discord.texts())
+	}
+}
+
+func TestToolSchemasAreValidJSON(t *testing.T) {
+	f := setup(t, Config{Notion: notion.New("t"), Code: &fakeCode{}})
+	names := map[string]bool{}
+	for _, tool := range (&turn{h: f.Handler, r: &room{}}).tools() {
+		var schema struct {
+			Properties map[string]any `json:"properties"`
+			Required   []string       `json:"required"`
+		}
+		if err := json.Unmarshal(tool.Parameters, &schema); err != nil || names[tool.Name] || tool.Run == nil {
+			t.Errorf("%s: %v", tool.Name, err)
+		}
+		names[tool.Name] = true
+		for _, name := range schema.Required {
+			if schema.Properties[name] == nil {
+				t.Errorf("%s: required %s is not defined", tool.Name, name)
+			}
+		}
+		// Writes must never run in parallel.
+		if strings.Contains(tool.Description, "Only when a person") != (strings.HasPrefix(tool.Name, "notion_") && tool.Serial) {
+			t.Errorf("%s: serial=%v", tool.Name, tool.Serial)
+		}
+	}
+}
