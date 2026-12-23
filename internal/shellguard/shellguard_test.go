@@ -1,11 +1,11 @@
 package shellguard
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -34,14 +34,27 @@ func setup(t *testing.T) (root, outside string) {
 	return root, outside
 }
 
+// output collects what the programs of a pipeline write at the same time. It
+// hides bytes.Buffer.ReadFrom, which would let one program erase another's output.
+type output struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (o *output) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.text.Write(p)
+}
+
 func run(t *testing.T, root, script string) (int, string) {
 	t.Helper()
-	var out bytes.Buffer
+	var out output
 	status, err := Shell{Root: root, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out}.Run(context.Background(), script)
 	if err != nil {
-		out.WriteString(err.Error())
+		_, _ = out.Write([]byte(err.Error()))
 	}
-	return status, out.String()
+	return status, out.text.String()
 }
 
 func TestAllowsReading(t *testing.T) {
