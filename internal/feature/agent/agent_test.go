@@ -171,7 +171,7 @@ func TestMentionsRoutingAndDedup(t *testing.T) {
 
 func TestExcludedChannelIsLeftToAnotherFeature(t *testing.T) {
 	h, d, _ := testHandler(t)
-	h.Exclude(func(id string) bool { return id == "ops" })
+	h.Exclude(func(m *discordgo.Message) bool { return m.ChannelID == "ops" })
 	h.handle(d, "bot", event("1", "ops", "guild", "<@bot> question", true))
 	h.handle(d, "bot", event("2", "channel", "guild", "<@bot> question", true))
 	if len(h.state.Requests) != 1 || h.state.Requests[0].ID != "2" {

@@ -2,6 +2,8 @@
 
 운영팀 채널에 상주하는 에이전트다. 멘션이 없어도 모든 메시지를 읽고, 노션 등을 스스로 찾아본 뒤 답할 것이 있을 때만 말한다. 다른 채널의 멘션 기반 [OpenCode 에이전트](agent.md)와는 별개의 기능이며, OpenCode 대신 이 저장소의 하네스(`internal/harness`)로 OpenRouter 모델을 직접 호출한다.
 
+> **지금은 시험 모드다.** `enabled` 이미지는 `OPS_AGENT_DM_ONLY=true`라서 `discord_test_user`에 적힌 한 사람과의 DM에서만 답한다. 운영팀 채널에서는 스스로 읽거나 말하지 않으며, 그 채널의 멘션은 OpenCode 에이전트가 처리한다. 운영팀 채널에서 켜려면 Dockerfile에서 이 줄을 지우고 배포한다.
+
 ## 동작
 
 - 범위는 `admin_2026_channel_id` 채널과 그 스레드다. 이 범위의 멘션은 OpenCode 에이전트가 아니라 이 에이전트가 받는다.
@@ -9,7 +11,7 @@
 - 봇을 멘션하거나 봇의 말에 답장하면 반드시 답한다. 찾지 못했으면 어디까지 봤는지 말한다.
 - 조사 중에 온 메시지는 다음 모델 호출 전에 전달한다. 말하기 직전에 새 메시지가 있으면 한 번 다시 확인한다.
 - 채널과 스레드마다 대화가 분리되고 동시에 두 곳까지 처리한다. 한 턴은 최대 30단계, 8분이다.
-- `!`로 시작하는 명령과 DM은 무시한다. 다른 봇의 메시지는 문맥으로만 쓴다.
+- `!`로 시작하는 명령은 무시한다. DM은 시험 모드에서 지정한 사람의 것만 받고, 이때는 모든 메시지에 답한다. 따라서 스스로 끼어들지 판단하는 것과 👎 피드백은 DM으로 시험할 수 없다. 다른 봇의 메시지는 문맥으로만 쓴다.
 - 답변은 누구도 핑하지 않는다.
 - `@봇 /new`는 그곳의 대화 맥락과 요약을 비운다. 기억은 남는다.
 - 봇 메시지에 👎를 달면 피드백으로 기억한다(최근 20개).
@@ -42,6 +44,8 @@ Discord 도구의 범위는 봇의 채널 권한이 정한다. 봇이 볼 수 �
 | `OPS_AGENT_ENABLED` | `false` (`enabled` 이미지는 `true`) | 이 기능을 켠다. |
 | `OPS_AGENT_CHANNEL_ID` | `admin_2026_channel_id` 파일 | 다른 채널에서 시험할 때 지정한다. |
 | `OPS_AGENT_MODEL` | `~anthropic/claude-haiku-latest` | OpenRouter 모델 ID. 도구 호출을 지원해야 한다. 이 별칭은 최신 Claude Haiku를 가리킨다. Anthropic 모델에는 프롬프트 캐시를 요청한다. |
+| `OPS_AGENT_DM_ONLY` | `false` (`enabled` 이미지는 `true`) | 시험 모드. 사용자 ID가 없으면 채널로 넘어가지 않고 이 기능을 끈다. |
+| `OPS_AGENT_DM_USER_ID` | `discord_test_user` 파일 | 시험 모드에서 답할 사람의 Discord 사용자 ID |
 | `OPS_AGENT_NOTION_WRITE` | `false` | 노션에 쓰는 도구를 켠다. |
 | `NOTION_MEETING_DATA_SOURCE_ID` | 없음 | 회의록 데이터베이스의 ID 또는 데이터 소스 ID. TODO 리마인더와 같은 값이다. 없으면 에이전트가 제목으로 찾아 기억한다. |
 | `OPS_AGENT_SECRET_DIRECTORY` | `/var/run/secrets/discord-bot` | 아래 파일이 있는 디렉터리 |
@@ -49,6 +53,7 @@ Discord 도구의 범위는 봇의 채널 권한이 정한다. 봇이 볼 수 �
 | Secret 파일 | 필수 | 설명 |
 |---|---|---|
 | `admin_2026_channel_id` | 예 (`OPS_AGENT_CHANNEL_ID`가 없을 때) | 기존 운영팀 채널 ID |
+| `discord_test_user` | 시험 모드에서만 | 답할 사람의 Discord 사용자 ID(숫자) |
 | `agent_openrouter_key` | 예 | 기존 에이전트용 OpenRouter 키 |
 | `agent_notion_token` 또는 `notion_token` | 예 | 앞의 것이 있으면 우선한다. 연동에 읽을 페이지를 공유해야 하고, 쓰려면 콘텐츠 입력·업데이트 권한이 필요하다. |
 | `cloudflare_account_id`, `cloudflare_kv_namespace_id`, `cloudflare_kv_token` | 아니요 | 기억 저장소. 셋을 함께 넣는다. 토큰 권한은 해당 계정의 `Workers KV Storage: Edit`이다. |

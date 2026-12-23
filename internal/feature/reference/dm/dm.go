@@ -11,11 +11,18 @@ import (
 
 const dmReply = "메시지를 수신했습니다."
 
-type Handler struct{}
+type Handler struct {
+	// excluded reports messages that another feature answers.
+	excluded func(*discordgo.Message) bool
+}
 
 func New() *Handler {
 	return &Handler{}
 }
+
+// Exclude leaves the given messages to another feature. Call it before the
+// Discord connection opens.
+func (h *Handler) Exclude(excluded func(*discordgo.Message) bool) { h.excluded = excluded }
 
 func (h *Handler) Register(session *discordgo.Session) {
 	session.AddHandler(h.onMessageCreate)
@@ -32,6 +39,9 @@ func (h *Handler) onMessageCreate(session *discordgo.Session, message *discordgo
 		return
 	}
 	if strings.HasPrefix(strings.TrimSpace(message.Content), "!") {
+		return
+	}
+	if h.excluded != nil && h.excluded(message.Message) {
 		return
 	}
 	if session.State != nil && session.State.User != nil {

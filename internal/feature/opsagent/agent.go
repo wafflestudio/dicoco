@@ -72,8 +72,11 @@ type CodeEngine interface {
 
 type Config struct {
 	ChannelID string
-	Model     harness.Completer
-	Notion    *notion.Client
+	// DMUserID turns on trial mode: the agent serves only this person, in
+	// direct messages, and stays out of the channel.
+	DMUserID string
+	Model    harness.Completer
+	Notion   *notion.Client
 	// NotionWrite adds the tools that create and edit pages.
 	NotionWrite bool
 	// MeetingDatabase is the default Notion database, or "".
@@ -138,8 +141,16 @@ func New(ctx context.Context, config Config) *Handler {
 // Wait blocks until all turns have stopped.
 func (h *Handler) Wait() { h.wait.Wait() }
 
-// InScope reports whether this agent, rather than another feature, handles a channel.
-func (h *Handler) InScope(channelID string) bool { return h.inScope != nil && h.inScope(channelID) }
+// Handles reports whether this agent, rather than another feature, answers a message.
+func (h *Handler) Handles(m *discordgo.Message) bool {
+	if m == nil || m.Author == nil {
+		return false
+	}
+	if h.DMUserID != "" {
+		return m.GuildID == "" && m.Author.ID == h.DMUserID
+	}
+	return m.GuildID != "" && h.inScope != nil && h.inScope(m.ChannelID)
+}
 
 func (h *Handler) Register(s *discordgo.Session) {
 	h.discord = s
@@ -163,7 +174,7 @@ func (h *Handler) Register(s *discordgo.Session) {
 }
 
 func (h *Handler) onMessage(botID string, m *discordgo.Message) {
-	if m == nil || m.Author == nil || m.GuildID == "" || !h.inScope(m.ChannelID) {
+	if !h.Handles(m) {
 		return
 	}
 	if m.Type != discordgo.MessageTypeDefault && m.Type != discordgo.MessageTypeReply {
@@ -174,7 +185,7 @@ func (h *Handler) onMessage(botID string, m *discordgo.Message) {
 	if strings.HasPrefix(text, "!") || (text == "" && len(m.Attachments) == 0) {
 		return
 	}
-	called := false
+	called := h.DMUserID != ""
 	for _, user := range m.Mentions {
 		called = called || (user != nil && user.ID == botID)
 	}
@@ -203,7 +214,7 @@ func (h *Handler) onMessage(botID string, m *discordgo.Message) {
 
 // onReaction records a 👎 on the agent's own message as feedback.
 func (h *Handler) onReaction(botID string, reaction *discordgo.MessageReaction) {
-	if reaction == nil || reaction.UserID == botID || reaction.Emoji.Name != "👎" || reaction.GuildID == "" || !h.inScope(reaction.ChannelID) {
+	if h.DMUserID != "" || reaction == nil || reaction.UserID == botID || reaction.Emoji.Name != "👎" || reaction.GuildID == "" || !h.inScope(reaction.ChannelID) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, 30*time.Second)
@@ -356,6 +367,14 @@ func (h *Handler) turn(r *room) {
 	t := &turn{h: h, r: r}
 	defer t.stopTyping()
 	started := h.now()
+	if r.guildID == "" {
+		// A DM belongs to no server; look things up in the operations team's.
+		if channel, err := h.discord.Channel(h.ChannelID, discordgo.WithContext(ctx)); err != nil {
+			log.Printf("[opsagent] find the server: %v", err)
+		} else {
+			r.guildID = channel.GuildID
+		}
+	}
 	first := ""
 	notes, notesErr := h.memory.render(ctx)
 	if notesErr != nil {
@@ -499,7 +518,7 @@ func (h *Handler) history(ctx context.Context, r *room, limit int) string {
 		log.Printf("[opsagent] read history: %v", err)
 		return ""
 	}
-	if len(history) < limit && r.id != h.ChannelID {
+	if len(history) < limit && r.id != h.ChannelID && h.DMUserID == "" {
 		// A thread made from a message shares its ID; that message holds the topic.
 		if root, err := h.discord.ChannelMessage(h.ChannelID, r.id, discordgo.WithContext(ctx)); err == nil && root != nil {
 			history = append(history, root)
@@ -529,7 +548,9 @@ func (h *Handler) system(r *room, notes string, notesErr error) string {
 	if h.MeetingDatabase != "" {
 		s.WriteString("\n`notion_list` and `notion_find` use the operations team's meeting notes database when `database` is omitted.\n")
 	}
-	if r.id != h.ChannelID {
+	if h.DMUserID != "" {
+		s.WriteString("\nThis conversation is a private DM with one member of the operations team, not the channel. Every message is addressed to you, so always answer.\n")
+	} else if r.id != h.ChannelID {
 		s.WriteString("\nThis conversation is a thread of the operations channel.\n")
 	}
 	if notesErr != nil {

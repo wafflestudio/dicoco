@@ -325,6 +325,28 @@ func TestHistoryOnlyGrowsWhenMemoryChanges(t *testing.T) {
 	}
 }
 
+func TestTrialModeServesOnlyOnePersonInDM(t *testing.T) {
+	f := setup(t, Config{DMUserID: "1"}, call("pass", `{}`), call("discord_channels", `{}`, "discord_read", `{}`), say("가평이요"))
+	dm := func(m *discordgo.Message) { m.ChannelID, m.GuildID = "500", "" }
+	f.receive("운영팀 채널에서 부름", mention)
+	f.receive("다른 사람의 DM", dm, func(m *discordgo.Message) { m.Author.ID = "2" })
+	f.onReaction(bot, &discordgo.MessageReaction{UserID: "1", MessageID: "5", ChannelID: channel, GuildID: "g", Emoji: discordgo.Emoji{Name: "👎"}})
+	if len(f.model.requests) != 0 || len(f.rooms) != 0 {
+		t.Fatalf("requests=%d rooms=%d", len(f.model.requests), len(f.rooms))
+	}
+	f.receive("엠티 어디죠", dm)
+	if got := f.model.input(1); !strings.Contains(got, "직접 부른") {
+		t.Fatalf("a DM must be answered: %q", got)
+	}
+	messages := f.model.requests[2].Messages
+	if channels, read := messages[len(messages)-2].Content, messages[len(messages)-1].Content; !strings.Contains(channels, "#행사") || !strings.Contains(read, "메시지가 없습니다") {
+		t.Fatalf("%q %q", channels, read)
+	}
+	if f.discord.texts() != "가평이요" {
+		t.Fatal(f.discord.texts())
+	}
+}
+
 type brokenStore struct{ puts int }
 
 func (b *brokenStore) Get(context.Context, string) ([]byte, error) { return nil, errors.New("down") }

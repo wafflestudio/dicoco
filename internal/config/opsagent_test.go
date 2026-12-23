@@ -14,7 +14,7 @@ func TestLoadOpsAgent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"OPS_AGENT_ENABLED", "OPS_AGENT_CHANNEL_ID", "OPS_AGENT_MODEL", "OPS_AGENT_NOTION_WRITE", "NOTION_MEETING_DATA_SOURCE_ID"} {
+	for _, name := range []string{"OPS_AGENT_ENABLED", "OPS_AGENT_CHANNEL_ID", "OPS_AGENT_MODEL", "OPS_AGENT_NOTION_WRITE", "OPS_AGENT_DM_ONLY", "OPS_AGENT_DM_USER_ID", "NOTION_MEETING_DATA_SOURCE_ID"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("OPS_AGENT_SECRET_DIRECTORY", directory)
@@ -29,7 +29,18 @@ func TestLoadOpsAgent(t *testing.T) {
 	}
 	write("agent_openrouter_key", "key")
 	c, err := LoadOpsAgent()
-	if err != nil || c.ChannelID != "123" || c.NotionToken != "shared" || c.Model != DefaultOpsAgentModel || c.CloudflareToken != "" || c.NotionWrite {
+	if err != nil || c.ChannelID != "123" || c.NotionToken != "shared" || c.Model != DefaultOpsAgentModel || c.CloudflareToken != "" || c.NotionWrite || c.DMUserID != "" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	t.Setenv("OPS_AGENT_DM_ONLY", "true")
+	for _, id := range []string{"", "@someone", "397121"} {
+		write("discord_test_user", id)
+		if c, err := LoadOpsAgent(); c != nil || err == nil || !strings.Contains(err.Error(), "discord_test_user") {
+			t.Fatalf("user %q: must stay off instead of using the channel: %+v %v", id, c, err)
+		}
+	}
+	write("discord_test_user", "123456789012345678")
+	if c, err := LoadOpsAgent(); err != nil || c.DMUserID != "123456789012345678" {
 		t.Fatalf("%+v %v", c, err)
 	}
 	write("agent_notion_token", "own")

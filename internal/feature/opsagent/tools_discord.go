@@ -19,8 +19,13 @@ import (
 
 const maxListedThreads = 60
 
+var errNoServer = errors.New("운영팀 서버를 확인하지 못했습니다. 잠시 뒤 다시 시도하세요")
+
 // readable returns the channels of this server whose messages the bot can read.
 func (t *turn) readable(ctx context.Context) ([]*discordgo.Channel, error) {
+	if t.r.guildID == "" {
+		return nil, errNoServer
+	}
 	all, err := t.h.discord.GuildChannels(t.r.guildID, discordgo.WithContext(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("채널 목록을 읽지 못했습니다: %w", err)
@@ -134,6 +139,9 @@ func (t *turn) discordSearch() harness.Tool {
 			if search == (discord.Search{Offset: search.Offset}) {
 				return "", errors.New("words, link, from, to 중 하나는 필요합니다")
 			}
+			if t.r.guildID == "" {
+				return "", errNoServer
+			}
 			result, err := discord.SearchMessages(ctx, t.h.discord, t.r.guildID, search)
 			if err != nil {
 				return "", fmt.Errorf("Discord 검색 실패: %w", err)
@@ -207,7 +215,7 @@ func (t *turn) discordRead() harness.Tool {
 			if err != nil {
 				return "", fmt.Errorf("채널을 열 수 없습니다(권한이 없거나 삭제됨): %w", err)
 			}
-			if channel.GuildID != t.r.guildID {
+			if channelID != t.r.id && (t.r.guildID == "" || channel.GuildID != t.r.guildID) {
 				return "", errors.New("이 서버의 채널이 아닙니다")
 			}
 			limit := 50

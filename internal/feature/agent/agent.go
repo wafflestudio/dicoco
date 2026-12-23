@@ -76,13 +76,13 @@ type Handler struct {
 	reviewedAt map[string]time.Time
 	// model is the configured model ID shown in automatic review footers.
 	model string
-	// excluded reports channels that another feature answers.
-	excluded func(channelID string) bool
+	// excluded reports messages that another feature answers.
+	excluded func(*discordgo.Message) bool
 }
 
-// Exclude leaves mentions in the given channels to another feature. Call it
+// Exclude leaves the given messages to another feature. Call it
 // before the Discord connection opens.
-func (h *Handler) Exclude(channel func(channelID string) bool) { h.excluded = channel }
+func (h *Handler) Exclude(excluded func(*discordgo.Message) bool) { h.excluded = excluded }
 
 func New(engine Engine) *Handler {
 	h := &Handler{engine: engine, wake: make(chan struct{}, 1), timeout: 10 * time.Minute, now: time.Now}
@@ -124,7 +124,7 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 			break
 		}
 	}
-	if !mentioned {
+	if !mentioned || (h.excluded != nil && h.excluded(m.Message)) {
 		return
 	}
 	if m.GuildID == "" {
@@ -133,9 +133,6 @@ func (h *Handler) handle(s discordAPI, botID string, m *discordgo.MessageCreate)
 		if strings.Contains(m.Content, "<@"+botID+">") || strings.Contains(m.Content, "<@!"+botID+">") {
 			h.send(s, m.ChannelID, dmNotice)
 		}
-		return
-	}
-	if h.excluded != nil && h.excluded(m.ChannelID) {
 		return
 	}
 	if followup {

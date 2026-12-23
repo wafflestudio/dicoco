@@ -18,7 +18,9 @@ const (
 
 // OpsAgent configures the always-on assistant of the operations channel.
 type OpsAgent struct {
-	ChannelID       string
+	ChannelID string
+	// DMUserID, when set, is the only person served, in direct messages.
+	DMUserID        string
 	Model           string
 	OpenRouterKey   string
 	NotionToken     string
@@ -62,6 +64,18 @@ func LoadOpsAgent() (*OpsAgent, error) {
 	}
 	if c.NotionWrite, err = strconv.ParseBool(cmp.Or(os.Getenv("OPS_AGENT_NOTION_WRITE"), "false")); err != nil {
 		problems = append(problems, fmt.Errorf("parse OPS_AGENT_NOTION_WRITE: %w", err))
+	}
+	// Trial mode must not fall back to the operations channel without its user.
+	dmOnly, err := strconv.ParseBool(cmp.Or(os.Getenv("OPS_AGENT_DM_ONLY"), "false"))
+	if err != nil {
+		problems = append(problems, fmt.Errorf("parse OPS_AGENT_DM_ONLY: %w", err))
+	}
+	if dmOnly {
+		c.DMUserID = cmp.Or(strings.TrimSpace(os.Getenv("OPS_AGENT_DM_USER_ID")), read("discord_test_user"))
+		// Every Discord ID has at least 17 digits; a shorter one was cut off.
+		if _, err := strconv.ParseUint(c.DMUserID, 10, 64); err != nil || len(c.DMUserID) < 17 {
+			problems = append(problems, fmt.Errorf("OPS_AGENT_DM_ONLY needs a complete numeric Discord user ID in discord_test_user in %s", directory))
+		}
 	}
 	// OpenCode writes the same aliases with a provider prefix.
 	if name, ok := strings.CutPrefix(c.Model, "openrouter/"); ok && strings.Contains(name, "/") {
