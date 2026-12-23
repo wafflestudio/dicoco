@@ -56,7 +56,7 @@ Discord 도구의 범위는 봇의 채널 권한이 정한다. 봇이 볼 수 �
 | `agent_notion_token` 또는 `notion_token` | 예 | 앞의 것이 있으면 우선한다. 연동에 읽을 페이지를 공유해야 하고, 쓰려면 콘텐츠 입력·업데이트 권한이 필요하다. |
 | `cloudflare_account_id`, `cloudflare_kv_namespace_id`, `cloudflare_kv_token` | 아니요 | 기억 저장소. 셋을 함께 넣는다. 토큰 권한은 해당 계정의 `Workers KV Storage: Edit`이다. |
 
-모두 기존 Vault의 `discord-bot` JSON 시크릿에 필드를 추가하면 마운트된다. 필수 값이 없거나 Cloudflare 값이 일부만 있으면 이유를 `[opsagent] disabled`로 로그에 남기고 이 기능만 끈 채 봇을 시작한다. 이때 운영팀 채널의 멘션은 OpenCode 에이전트가 처리한다.
+모두 기존 Vault의 `discord-bot` JSON 시크릿에 필드를 추가하면 마운트된다. 필수 값이 없거나 Cloudflare 값이 일부만 있으면 이유를 `[opsagent] disabled`로 로그에 남기고 이 기능만 끈 채 봇을 시작한다. 이때 운영팀 채널의 멘션은 `AGENT_MENTIONS=true`일 때만 OpenCode 에이전트가 처리한다.
 
 Cloudflare 값이 셋 다 없으면 기억을 메모리에만 두고 재시작 때 잃는다. 에이전트는 기억할 때 이 사실을 안내받는다.
 

@@ -65,7 +65,10 @@ COPY --chown=root:root cmd /workspace/dicoco/cmd
 COPY --chown=root:root internal /workspace/dicoco/internal
 COPY --chown=root:root AGENTS.md README.md /workspace/dicoco/
 
+# OpenCode runs for the operations agent only. AGENT_MENTIONS=true lets everyone
+# call it by mention in other channels again.
 ENV AGENT_ENABLED=true \
+    AGENT_MENTIONS=false \
     OPS_AGENT_ENABLED=true \
     AGENT_SHELL=/usr/local/libexec/agent-shell \
     OPENCODE_DIRECTORY=/workspace/dicoco \

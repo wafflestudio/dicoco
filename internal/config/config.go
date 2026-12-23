@@ -19,6 +19,9 @@ type Config struct {
 	DiscordTokenFile string
 	AgentEnabled     bool
 	AgentOnly        bool
+	// AgentMentions answers mentions in server channels. Without it OpenCode
+	// only serves the operations agent and automatic PR reviews.
+	AgentMentions bool
 	// AgentPRReview turns on automatic GitHub reviews of PR links shared in Discord.
 	AgentPRReview     bool
 	OpenCodeURL       string
@@ -54,6 +57,7 @@ func Load() (Config, error) {
 		DiscordToken:      discordToken,
 		DiscordTokenFile:  tokenFile,
 		AgentEnabled:      false,
+		AgentMentions:     true,
 		AgentOnly:         os.Getenv("AGENT_ONLY") == "true",
 		OpenCodeURL:       os.Getenv("OPENCODE_URL"),
 		OpenCodeDirectory: os.Getenv("OPENCODE_DIRECTORY"),
@@ -65,6 +69,12 @@ func Load() (Config, error) {
 		cfg.AgentEnabled, err = strconv.ParseBool(value)
 		if err != nil {
 			return Config{}, fmt.Errorf("parse AGENT_ENABLED: %w", err)
+		}
+	}
+	if value := os.Getenv("AGENT_MENTIONS"); value != "" {
+		cfg.AgentMentions, err = strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse AGENT_MENTIONS: %w", err)
 		}
 	}
 	if value := os.Getenv("AGENT_PR_REVIEW"); value != "" {

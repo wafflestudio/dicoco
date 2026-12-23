@@ -6,6 +6,8 @@
 
 운영팀 채널(`admin_2026_channel_id`)과 그 스레드는 [운영팀 에이전트](ops-agent.md)가 켜져 있으면 그쪽에서 답한다. 이 문서는 나머지 채널의 멘션 기반 에이전트를 설명한다.
 
+**지금 배포 이미지에서는 멘션 응답이 꺼져 있다(`AGENT_MENTIONS=false`).** OpenCode는 계속 실행되지만 운영팀 에이전트가 맡긴 코드·PR 질문만 처리한다. 다시 켜려면 배포 환경변수에 `AGENT_MENTIONS=true`를 넣는다. 아래의 멘션 사용법은 켰을 때의 동작이다. 꺼져 있으면 다른 채널에서 멘션하거나 DM에서 봇을 태그해도 답하지 않는다.
+
 ## 실행 구조와 사용법
 
 ```text
@@ -63,6 +65,7 @@
 |---|---|---|
 | `DISCORD_TOKEN_FILE` | `/var/run/secrets/discord-bot/token` | 기존 봇 토큰이 들어 있는 파일. **토큰 값이 아니라 파일 경로**를 지정한다. |
 | `AGENT_ENABLED` | `false` (`enabled` 이미지는 `true`) | `true`이면 OpenCode 에이전트를 실행한다. 배포에서 끄려면 `false`로 덮어쓴다. |
+| `AGENT_MENTIONS` | `true` (`enabled` 이미지는 `false`) | 서버 채널의 멘션에 답한다. `false`면 OpenCode는 운영팀 에이전트와 자동 PR 리뷰에만 쓰인다. |
 | `AGENT_ONLY` | `false` | `true`면 에이전트만 등록한다. 로컬 테스트 시 기존 Notion·게임 등의 설정 없이 에이전트만 실행하는 용도. |
 | `AGENT_PR_REVIEW` | `false` | `true`면 서버 채널에 공유된 wafflestudio PR 링크를 자동 리뷰해 GitHub에 남긴다. `AGENT_ENABLED=true`일 때만 동작한다. 아래 "자동 PR 리뷰" 참고. |
 | `OPENCODE_DIRECTORY` | 로컬 현재 디렉터리, 이미지 `/workspace/dicoco` | **OpenCode가 실행되는 환경 기준** 조사 대상 디렉터리. 로컬에서는 절대 경로로 변환한다. 외부 서버를 사용할 때도 그 서버의 절대 경로를 넣는다. |

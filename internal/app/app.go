@@ -103,9 +103,15 @@ func Run() error {
 				return fmt.Errorf("select OPENCODE_MODEL %q: %w", cfg.OpenCodeModel, err)
 			}
 		}
-		agentHandler = agent.New(engine)
-		agentHandler.SetModel(cfg.OpenCodeModel)
-		discordClient.Register(agentHandler)
+		if cfg.AgentMentions || cfg.AgentPRReview {
+			agentHandler = agent.New(engine)
+			agentHandler.SetModel(cfg.OpenCodeModel)
+		}
+		if cfg.AgentMentions {
+			discordClient.Register(agentHandler)
+		} else {
+			log.Print("[agent] not answering mentions: AGENT_MENTIONS=false")
+		}
 	}
 	// The operations agent must not keep the other features from starting.
 	opsConfig, err := config.LoadOpsAgent()
