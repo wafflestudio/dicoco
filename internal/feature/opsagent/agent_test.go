@@ -412,6 +412,71 @@ func TestChannelAndDMTogether(t *testing.T) {
 	}
 }
 
+func TestLongMemoryIsTidied(t *testing.T) {
+	ctx, store := context.Background(), &volatile{}
+	seed := &memory{store: store}
+	for i := range tidyAbove {
+		if _, err := seed.add(ctx, fmt.Sprintf("사실 %d번", i+1), i < 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := func() string {
+		data, _ := store.Get(ctx, memoryKey)
+		return string(data)
+	}
+	var f *fixture
+	plan := func(llm.Request) (llm.Message, error) {
+		// Changes made while the model works must survive.
+		if _, err := f.memory.add(ctx, "그 사이 저장", false); err != nil {
+			t.Error(err)
+		}
+		if err := f.memory.remove(ctx, 9); err != nil {
+			t.Error(err)
+		}
+		return write("```json\n{\"merge\":[{\"ids\":[1,2,3],\"text\":\"합친 기억\"},{\"ids\":[8,9],\"text\":\"잊은 기억\"},{\"ids\":[4],\"text\":\" \"}],\"drop\":[5,6,999]}\n```")(llm.Request{})
+	}
+	f = setup(t, Config{Store: store}, call("pass", `{}`), call("remember", `{"text":"새 사실"}`, "pass", `{}`), plan)
+	f.receive("안녕")
+	if len(f.model.requests) != 1 {
+		t.Fatal("tidied a list within the limit")
+	}
+	f.receive("총무 바뀌었어요")
+	if len(f.model.requests) != 3 || !strings.Contains(f.model.input(2), "[피드백] 사실 1번") {
+		t.Fatalf("%d calls", len(f.model.requests))
+	}
+	notes := saved()
+	for text, want := range map[string]bool{"합친 기억": true, "새 사실": true, "그 사이 저장": true, "사실 4번": true, "사실 8번": true,
+		"사실 1번": false, "사실 3번": false, "사실 5번": false, "잊은 기억": false, "사실 9번": false} {
+		if strings.Contains(notes, `"`+text+`"`) != want {
+			t.Errorf("%s: want %t in %s", text, want, notes)
+		}
+	}
+	if backup, _ := store.Get(ctx, backupKey); !strings.Contains(string(backup), `"사실 1번"`) {
+		t.Error("no backup")
+	}
+}
+
+func TestFailedTidyKeepsMemory(t *testing.T) {
+	ctx, store := context.Background(), &volatile{}
+	seed := &memory{store: store}
+	for i := range tidyAbove + 1 {
+		if _, err := seed.add(ctx, fmt.Sprint("사실 ", i), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, _ := store.Get(ctx, memoryKey)
+	pass := call("pass", `{}`)
+	for name, reply := range map[string]step{"error": fail, "text": write("못 하겠어요"), "nothing": write(`{"merge":[],"drop":[]}`)} {
+		f := setup(t, Config{Store: store}, pass, reply, pass)
+		f.receive("안녕")
+		f.receive("또 안녕")
+		// It is not retried on every message.
+		if after, _ := store.Get(ctx, memoryKey); string(after) != string(before) || len(f.model.requests) != 3 {
+			t.Errorf("%s: %d calls, changed=%t", name, len(f.model.requests), string(after) != string(before))
+		}
+	}
+}
+
 type brokenStore struct{ puts int }
 
 func (b *brokenStore) Get(context.Context, string) ([]byte, error) { return nil, errors.New("down") }

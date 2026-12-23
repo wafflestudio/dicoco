@@ -466,6 +466,17 @@ func (h *Handler) turn(r *room) {
 	if r.session.PromptTokens > compactTokens {
 		h.compact(r, loop)
 	}
+	h.tidyMemory()
+}
+
+func (h *Handler) tidyMemory() {
+	ctx, cancel := context.WithTimeout(h.ctx, 2*time.Minute)
+	defer cancel()
+	if before, after, err := h.memory.tidy(ctx, h.Model); err != nil {
+		log.Printf("[opsagent] tidy memory: %v", err)
+	} else if before > 0 {
+		log.Printf("[opsagent] tidied memory: %d -> %d notes", before, after)
+	}
 }
 
 func (h *Handler) failed(r *room, t *turn, err error) {
