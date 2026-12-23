@@ -22,7 +22,7 @@ func TestSearchMessagesWaitsForIndex(t *testing.T) {
 	r := requester(func(url string) ([]byte, error) {
 		urls = append(urls, url)
 		if len(urls) == 1 {
-			return nil, &discordgo.RESTError{Response: &http.Response{StatusCode: http.StatusAccepted}, ResponseBody: []byte(`{"code":110000,"retry_after":0}`)}
+			return nil, &discordgo.RESTError{Response: &http.Response{StatusCode: http.StatusAccepted}, ResponseBody: []byte(`{"code":110000,"retry_after":0.01}`)}
 		}
 		return []byte(`{"total_results":7,"messages":[[{"id":"1","content":"엠티","author":{"id":"2"}}],[{"id":"3"}]],"threads":[{"id":"4","name":"t"}]}`), nil
 	})

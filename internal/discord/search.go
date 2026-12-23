@@ -67,13 +67,16 @@ func SearchMessages(ctx context.Context, r Requester, guildID string, search Sea
 				RetryAfter float64 `json:"retry_after"`
 			}
 			_ = json.Unmarshal(failure.ResponseBody, &notReady)
+			if notReady.RetryAfter <= 0 {
+				notReady.RetryAfter = 1 // Discord asks for a short delay here.
+			}
 			if attempt == 2 {
 				return SearchResult{}, errors.New("Discord가 아직 검색을 준비하고 있습니다. 잠시 뒤 다시 시도하세요")
 			}
 			select {
 			case <-ctx.Done():
 				return SearchResult{}, ctx.Err()
-			case <-time.After(time.Duration(min(max(notReady.RetryAfter, 0), 10) * float64(time.Second))):
+			case <-time.After(time.Duration(min(notReady.RetryAfter, 10) * float64(time.Second))):
 			}
 			continue
 		}

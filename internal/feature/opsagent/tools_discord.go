@@ -102,7 +102,7 @@ func (t *turn) discordChannels() harness.Tool {
 func (t *turn) discordSearch() harness.Tool {
 	return define("discord_search", "Search messages in every Discord channel and thread of this server that you can read, newest first. Use discord_read with a result's link to see the conversation around it.",
 		`"words":{"type":"string","description":"Words the message contains. Use few words; try other wordings separately. Omit to list everything in a period."},
-		"link":{"type":"string","description":"Only this channel or thread: a link or ID"},
+		"link":{"type":"string","description":"Only this channel or thread: a link or ID. A channel may not include its threads."},
 		"from":{"type":"string","description":"First date, YYYY-MM-DD"},
 		"to":{"type":"string","description":"Last date, YYYY-MM-DD"},
 		"offset":{"type":"integer","description":"Skip this many results to see the next page"}`, "",
