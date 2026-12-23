@@ -49,7 +49,7 @@ const (
 	roomIdle      = 7 * 24 * time.Hour
 	// uninvitedLength is how many visible characters an unasked remark may have
 	// before the model is told once to shorten it.
-	uninvitedLength = 160
+	uninvitedLength = 80
 )
 
 // pace keeps the agent from jumping into a conversation it was not called to.

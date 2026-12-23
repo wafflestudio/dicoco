@@ -67,7 +67,7 @@ func (t *turn) say() harness.Tool {
 		Done    *bool  `json:"done"`
 	}
 	tool := define[arguments]("say", "Post a message to the channel. Ends your turn unless done is false.",
-		`"text":{"type":"string","description":"Message in Discord Markdown"},
+		`"text":{"type":"string","description":"Message in Discord Markdown. When nobody called you: one short chat line, at most `+strconv.Itoa(uninvitedLength)+` characters besides link URLs."},
 		"reply_to":{"type":"string","description":"ID of the message this answers. Omit when it is obvious."},
 		"done":{"type":"boolean","description":"false to keep working after this message, such as after a short 찾아볼게요. Default true."}`, `"text"`, nil)
 	tool.Serial, tool.Final = true, true
@@ -91,7 +91,7 @@ func (t *turn) say() harness.Tool {
 		// also makes the model speak up less often.
 		if n := visibleLength(a.Text); !t.called && !t.trimmed && n > uninvitedLength {
 			t.trimmed = true
-			return harness.Result{Text: fmt.Sprintf("아직 보내지 않았습니다. 부르지 않은 대화에 끼어드는 말로는 깁니다(%d자). 말하기로 한 판단은 그대로 두고, 가장 중요한 것만 한두 문장, %d자 이내로 줄여 say를 다시 호출하세요. 더 궁금하면 사람들이 물어봅니다. 누가 자세한 답을 요청한 경우에만 그대로 다시 보내세요.", n, uninvitedLength)}, nil
+			return harness.Result{Text: fmt.Sprintf("아직 보내지 않았습니다. 부르지 않은 대화에 끼어드는 말로는 깁니다(%d자). 말하기로 한 판단은 그대로 두고, 가장 중요한 것 하나만 채팅하듯 한 문장, %d자 이내로 줄여 say를 다시 호출하세요. 더 궁금하면 사람들이 물어봅니다. 누가 자세한 답을 요청한 경우에만 그대로 다시 보내세요.", n, uninvitedLength)}, nil
 		}
 		replyTo := strings.TrimPrefix(a.ReplyTo, "#")
 		if _, err := strconv.ParseUint(replyTo, 10, 64); err != nil {
