@@ -2,8 +2,6 @@
 
 운영팀 채널에 상주하는 에이전트다. 멘션이 없어도 모든 메시지를 읽고, 노션 등을 스스로 찾아본 뒤 답할 것이 있을 때만 말한다. 다른 채널의 멘션 기반 [OpenCode 에이전트](agent.md)와는 별개의 기능이며, OpenCode 대신 이 저장소의 하네스(`internal/harness`)로 OpenRouter 모델을 직접 호출한다.
 
-> **지금은 시험 모드다.** `enabled` 이미지는 `OPS_AGENT_DM_ONLY=true`라서 `discord_test_user`에 적힌 한 사람과의 DM에서만 답한다. 운영팀 채널에서는 스스로 읽거나 말하지 않으며, 그 채널의 멘션은 OpenCode 에이전트가 처리한다. 운영팀 채널에서 켜려면 Dockerfile에서 이 줄을 지우고 배포한다.
-
 ## 동작
 
 - 범위는 `admin_2026_channel_id` 채널과 그 스레드다. 이 범위의 멘션은 OpenCode 에이전트가 아니라 이 에이전트가 받는다.
@@ -44,7 +42,7 @@ Discord 도구의 범위는 봇의 채널 권한이 정한다. 봇이 볼 수 �
 | `OPS_AGENT_ENABLED` | `false` (`enabled` 이미지는 `true`) | 이 기능을 켠다. |
 | `OPS_AGENT_CHANNEL_ID` | `admin_2026_channel_id` 파일 | 다른 채널에서 시험할 때 지정한다. |
 | `OPS_AGENT_MODEL` | `~anthropic/claude-haiku-latest` | OpenRouter 모델 ID. 도구 호출을 지원해야 한다. 이 별칭은 최신 Claude Haiku를 가리킨다. Anthropic 모델에는 프롬프트 캐시를 요청한다. |
-| `OPS_AGENT_DM_ONLY` | `false` (`enabled` 이미지는 `true`) | 시험 모드. 사용자 ID가 없으면 채널로 넘어가지 않고 이 기능을 끈다. |
+| `OPS_AGENT_DM_ONLY` | `false` | 시험 모드. 운영팀 채널 대신 한 사람의 DM에서만 답한다. 사용자 ID가 없으면 채널로 넘어가지 않고 이 기능을 끈다. |
 | `OPS_AGENT_DM_USER_ID` | `discord_test_user` 파일 | 시험 모드에서 답할 사람의 Discord 사용자 ID |
 | `OPS_AGENT_NOTION_WRITE` | `false` | 노션에 쓰는 도구를 켠다. |
 | `NOTION_MEETING_DATA_SOURCE_ID` | 없음 | 회의록 데이터베이스의 ID 또는 데이터 소스 ID. TODO 리마인더와 같은 값이다. 없으면 에이전트가 제목으로 찾아 기억한다. |

@@ -67,7 +67,6 @@ COPY --chown=root:root AGENTS.md README.md /workspace/dicoco/
 
 ENV AGENT_ENABLED=true \
     OPS_AGENT_ENABLED=true \
-    OPS_AGENT_DM_ONLY=true \
     AGENT_SHELL=/usr/local/libexec/agent-shell \
     OPENCODE_DIRECTORY=/workspace/dicoco \
     OPENCODE_MODEL=openrouter/~deepseek/deepseek-flash-latest \
