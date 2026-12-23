@@ -30,6 +30,7 @@ type fakeDiscord struct {
 	history   []*discordgo.Message
 	guild     string
 	searched  string
+	limit     int
 }
 
 func (f *fakeDiscord) Channel(id string, _ ...discordgo.RequestOption) (*discordgo.Channel, error) {
@@ -38,7 +39,8 @@ func (f *fakeDiscord) Channel(id string, _ ...discordgo.RequestOption) (*discord
 func (f *fakeDiscord) ChannelMessage(_, id string, _ ...discordgo.RequestOption) (*discordgo.Message, error) {
 	return &discordgo.Message{ID: id, Content: "봇이 한 말", Author: &discordgo.User{ID: bot, Bot: true}}, nil
 }
-func (f *fakeDiscord) ChannelMessages(string, int, string, string, string, ...discordgo.RequestOption) ([]*discordgo.Message, error) {
+func (f *fakeDiscord) ChannelMessages(_ string, limit int, _, _, _ string, _ ...discordgo.RequestOption) ([]*discordgo.Message, error) {
+	f.limit = limit
 	return f.history, nil
 }
 func (f *fakeDiscord) ChannelMessageSendComplex(_ string, m *discordgo.MessageSend, _ ...discordgo.RequestOption) (*discordgo.Message, error) {
@@ -283,6 +285,21 @@ func TestMemorySummaryAndReset(t *testing.T) {
 	last := g.model.requests[len(g.model.requests)-1].Messages
 	if len(last) != 2 || strings.Contains(last[1].Content, "요약본") || strings.Contains(last[0].Content, "회의록은 2026 폴더") {
 		t.Fatalf("%+v", last[1:])
+	}
+}
+
+func TestCompactionKeepsRecentMessages(t *testing.T) {
+	f := setup(t, Config{}, call("pass", `{}`), write("요약본"))
+	f.model.tokens = compactTokens + 1
+	f.receive("가평으로 하죠", func(m *discordgo.Message) { f.discord.history = []*discordgo.Message{m} })
+	f.model.tokens = 0
+	f.receive("아까 그거 확정이죠")
+	last := f.model.requests[len(f.model.requests)-1].Messages
+	if len(last) != 3 || !strings.Contains(last[1].Content, "요약본") || !strings.Contains(last[1].Content, "가평으로 하죠") || !strings.Contains(last[2].Content, "아까 그거") {
+		t.Fatalf("%+v", last[1:])
+	}
+	if f.discord.limit != keepMessages {
+		t.Fatalf("read %d messages", f.discord.limit)
 	}
 }
 

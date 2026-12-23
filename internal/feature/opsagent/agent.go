@@ -32,6 +32,8 @@ const (
 	turnReserve  = 45 * time.Second
 	maxSteps     = 30
 	historyLimit = 50
+	// keepMessages is how many recent messages stay verbatim next to a summary.
+	keepMessages = 20
 	// compactTokens starts a summary after a turn; elideTokens protects a
 	// single long investigation.
 	compactTokens = 40_000
@@ -444,7 +446,7 @@ func (h *Handler) compact(r *room, loop *harness.Loop) {
 		return
 	}
 	saved := savedSummary{Summary: summary, Date: stamp(h.now())}
-	r.session.Messages = []llm.Message{{Role: "user", Content: saved.text()}}
+	r.session.Messages = []llm.Message{{Role: "user", Content: saved.text() + h.history(ctx, r, keepMessages)}}
 	data, _ := json.Marshal(saved)
 	if err := h.Store.Put(ctx, summaryKey+r.id, data); err != nil {
 		log.Printf("[opsagent] save summary: %v", err)
@@ -469,6 +471,11 @@ func (h *Handler) background(ctx context.Context, r *room) string {
 			log.Printf("[opsagent] decode summary: %v", err)
 		}
 	}
+	return saved.text() + h.history(ctx, r, historyLimit)
+}
+
+// history renders the latest messages in Discord that are not in the inbox.
+func (h *Handler) history(ctx context.Context, r *room, limit int) string {
 	h.mu.Lock()
 	before := ""
 	for _, e := range r.inbox {
@@ -478,19 +485,18 @@ func (h *Handler) background(ctx context.Context, r *room) string {
 		}
 	}
 	h.mu.Unlock()
-	history, err := h.discord.ChannelMessages(r.id, historyLimit, before, "", "", discordgo.WithContext(ctx))
+	history, err := h.discord.ChannelMessages(r.id, limit, before, "", "", discordgo.WithContext(ctx))
 	if err != nil {
 		log.Printf("[opsagent] read history: %v", err)
-		return saved.text()
+		return ""
 	}
-	if len(history) < historyLimit && r.id != h.ChannelID {
+	if len(history) < limit && r.id != h.ChannelID {
 		// A thread made from a message shares its ID; that message holds the topic.
 		if root, err := h.discord.ChannelMessage(h.ChannelID, r.id, discordgo.WithContext(ctx)); err == nil && root != nil {
 			history = append(history, root)
 		}
 	}
 	var s strings.Builder
-	s.WriteString(saved.text())
 	if len(history) > 0 {
 		s.WriteString("[시스템] 앞선 대화입니다. 이미 지나간 내용이니 참고만 하세요.\n")
 		for i := len(history) - 1; i >= 0; i-- {
