@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -52,7 +51,7 @@ func (t *turn) tools() []harness.Tool {
 	if t.h.Notion != nil {
 		tools = append(tools, t.h.notionTools()...)
 	}
-	tools = append(tools, t.discordRead(), t.remember(), t.forget())
+	tools = append(tools, t.discordChannels(), t.discordSearch(), t.discordRead(), t.remember(), t.forget())
 	if t.h.Code != nil {
 		tools = append(tools, t.askCode())
 	}
@@ -129,64 +128,6 @@ func (t *turn) pass() harness.Tool {
 		return harness.Result{Text: "말하지 않았습니다.", End: true}, nil
 	}
 	return tool
-}
-
-var discordLink = regexp.MustCompile(`discord(?:app)?\.com/channels/(\d+)/(\d+)(?:/(\d+))?`)
-
-func (t *turn) discordRead() harness.Tool {
-	return define("discord_read", "Read messages of a Discord channel or thread of this server, oldest first. Without a link it reads this conversation's earlier messages.",
-		`"link":{"type":"string","description":"Discord channel, thread or message link, or a channel ID"},
-		"before":{"type":"string","description":"Only messages before this message ID, to page backwards"},
-		"limit":{"type":"integer","description":"1-100, default 50"}`, "",
-		func(ctx context.Context, a struct {
-			Link   string `json:"link"`
-			Before string `json:"before"`
-			Limit  int    `json:"limit"`
-		}) (string, error) {
-			channelID, around := t.r.id, ""
-			if link := strings.TrimSpace(a.Link); link != "" {
-				channelID = link
-				if m := discordLink.FindStringSubmatch(link); m != nil {
-					channelID, around = m[2], m[3]
-				} else if _, err := strconv.ParseUint(link, 10, 64); err != nil {
-					return "", errors.New("Discord 링크나 채널 ID가 아닙니다")
-				}
-			}
-			channel, err := t.h.discord.Channel(channelID, discordgo.WithContext(ctx))
-			if err != nil {
-				return "", fmt.Errorf("채널을 열 수 없습니다(권한이 없거나 삭제됨): %w", err)
-			}
-			if channel.GuildID != t.r.guildID {
-				return "", errors.New("이 서버의 채널이 아닙니다")
-			}
-			limit := 50
-			if a.Limit > 0 {
-				limit = min(a.Limit, 100)
-			}
-			before := strings.TrimPrefix(a.Before, "#")
-			if before != "" {
-				around = ""
-			}
-			messages, err := t.h.discord.ChannelMessages(channelID, limit, before, "", around, discordgo.WithContext(ctx))
-			if err != nil {
-				return "", fmt.Errorf("메시지를 읽지 못했습니다: %w", err)
-			}
-			if len(messages) == 0 {
-				return "#" + channel.Name + ": 메시지가 없습니다.", nil
-			}
-			var s strings.Builder
-			fmt.Fprintf(&s, "#%s, 메시지 %d개. 더 이전은 before=%s\n", channel.Name, len(messages), messages[len(messages)-1].ID)
-			for i := len(messages) - 1; i >= 0; i-- {
-				if m := messages[i]; m != nil && m.Author != nil {
-					s.WriteString(renderMessage(m, t.r.botID))
-					if m.Thread != nil {
-						fmt.Fprintf(&s, " [스레드: https://discord.com/channels/%s/%s]", t.r.guildID, m.Thread.ID)
-					}
-					s.WriteString("\n")
-				}
-			}
-			return s.String(), nil
-		})
 }
 
 func (t *turn) remember() harness.Tool {

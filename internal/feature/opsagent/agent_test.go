@@ -29,6 +29,7 @@ type fakeDiscord struct {
 	typing    int
 	history   []*discordgo.Message
 	guild     string
+	searched  string
 }
 
 func (f *fakeDiscord) Channel(id string, _ ...discordgo.RequestOption) (*discordgo.Channel, error) {
@@ -55,6 +56,23 @@ func (f *fakeDiscord) ChannelTyping(string, ...discordgo.RequestOption) error {
 	defer f.mu.Unlock()
 	f.typing++
 	return nil
+}
+
+func (f *fakeDiscord) GuildChannels(string, ...discordgo.RequestOption) ([]*discordgo.Channel, error) {
+	return []*discordgo.Channel{{ID: "300", Name: "비밀"}, {ID: "301", Name: "행사"}, {ID: "302", Name: "음성", Type: discordgo.ChannelTypeGuildVoice}}, nil
+}
+func (f *fakeDiscord) GuildThreadsActive(string, ...discordgo.RequestOption) (*discordgo.ThreadsList, error) {
+	return &discordgo.ThreadsList{Threads: []*discordgo.Channel{{ID: "400", Name: "숨은스레드", ParentID: "300"}, {ID: "401", Name: "엠티", ParentID: "301"}}}, nil
+}
+func (f *fakeDiscord) UserChannelPermissions(_, id string, _ ...discordgo.RequestOption) (int64, error) {
+	if id == "300" {
+		return discordgo.PermissionViewChannel, nil
+	}
+	return discordgo.PermissionViewChannel | discordgo.PermissionReadMessageHistory, nil
+}
+func (f *fakeDiscord) RequestWithBucketID(_, url string, _ any, _ string, _ ...discordgo.RequestOption) ([]byte, error) {
+	f.searched = url
+	return []byte(`{"total_results":30,"messages":[[{"id":"7","channel_id":"401","content":"가평으로 정했어요","author":{"id":"1","username":"kim"},"timestamp":"2026-12-20T00:00:00Z"}]],"threads":[{"id":"401","name":"엠티","parent_id":"301"}]}`), nil
 }
 
 func (f *fakeDiscord) texts() string {
@@ -332,6 +350,23 @@ func TestCodeAgentPublishesOnlyWhenCalled(t *testing.T) {
 	}
 	if f.discord.typing == 0 {
 		t.Fatal("no typing indicator while working on a direct request")
+	}
+}
+
+func TestLooksThroughDiscord(t *testing.T) {
+	f := setup(t, Config{}, call("discord_channels", `{}`), call("discord_search", `{"words":"엠티","link":"401","from":"2026-12-01","to":"2026-12-23"}`), call("discord_search", `{}`))
+	f.receive("엠티 어디로 정했죠")
+	if got := f.model.input(1); !strings.Contains(got, "#행사") || !strings.Contains(got, "#엠티 (#행사)") || strings.Contains(got, "비밀") || strings.Contains(got, "숨은") || strings.Contains(got, "음성") {
+		t.Fatal(got)
+	}
+	if got := f.model.input(2); !strings.Contains(got, "#행사 > 엠티") || !strings.Contains(got, "가평") || !strings.Contains(got, "/g/401/7") || !strings.Contains(got, "offset=25") {
+		t.Fatal(got)
+	}
+	if !strings.Contains(f.discord.searched, "channel_id=401") || !strings.Contains(f.discord.searched, "min_id=") || !strings.Contains(f.discord.searched, "max_id=") {
+		t.Fatal(f.discord.searched)
+	}
+	if got := f.model.input(3); !strings.Contains(got, "하나는 필요합니다") {
+		t.Fatal(got)
 	}
 }
 

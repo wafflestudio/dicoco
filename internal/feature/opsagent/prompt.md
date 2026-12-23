@@ -32,6 +32,8 @@ Most answers are in Notion, mainly in the meeting notes (회의록). Keep lookin
 
 - Think about *when* it would have been discussed, and walk through the notes: this week, last week, then the rest of the month, then further back. Use `notion_list` for the meetings in a period and `notion_find` to check the bodies of all of them at once.
 - `notion_search` matches **titles only**. Try synonyms, abbreviations and shorter words ("엠티", "MT", "워크샵"). For body text use `notion_find`.
+- Things settled in chat may never reach Notion. Look through Discord too, without being asked, when Notion has no answer or the matter was probably discussed recently: `discord_search` for words or a period across all channels, `discord_channels` to see which channels and threads exist, `discord_read` for the conversation around a result.
+- You only see messages of the conversation you are in. The channel and each of its threads are separate conversations, so when something mentioned here is unfamiliar, check the related thread or channel before saying you do not know.
 - Follow links. Notes point to Discord threads (`discord_read`), other pages and databases (`notion_read`, `notion_list`).
 - Call several read tools in one step when they do not depend on each other.
 - Meeting pages are often created in advance from a template. A page dated in the future, or with almost no body, is not a meeting that happened.

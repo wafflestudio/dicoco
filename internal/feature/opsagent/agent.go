@@ -47,6 +47,10 @@ type discordAPI interface {
 	ChannelMessageSendComplex(string, *discordgo.MessageSend, ...discordgo.RequestOption) (*discordgo.Message, error)
 	MessageReactionAdd(string, string, string, ...discordgo.RequestOption) error
 	ChannelTyping(string, ...discordgo.RequestOption) error
+	GuildChannels(string, ...discordgo.RequestOption) ([]*discordgo.Channel, error)
+	GuildThreadsActive(string, ...discordgo.RequestOption) (*discordgo.ThreadsList, error)
+	UserChannelPermissions(string, string, ...discordgo.RequestOption) (int64, error)
+	discord.Requester
 }
 
 // CodeEngine answers questions about repositories and pull requests.
