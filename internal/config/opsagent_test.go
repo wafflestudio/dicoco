@@ -14,7 +14,7 @@ func TestLoadOpsAgent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"OPS_AGENT_ENABLED", "OPS_AGENT_CHANNEL_ID", "OPS_AGENT_MODEL", "NOTION_MEETING_DATA_SOURCE_ID"} {
+	for _, name := range []string{"OPS_AGENT_ENABLED", "OPS_AGENT_CHANNEL_ID", "OPS_AGENT_MODEL", "OPS_AGENT_NOTION_WRITE", "NOTION_MEETING_DATA_SOURCE_ID"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("OPS_AGENT_SECRET_DIRECTORY", directory)
@@ -29,7 +29,7 @@ func TestLoadOpsAgent(t *testing.T) {
 	}
 	write("agent_openrouter_key", "key")
 	c, err := LoadOpsAgent()
-	if err != nil || c.ChannelID != "123" || c.NotionToken != "shared" || c.Model != DefaultOpsAgentModel || c.CloudflareToken != "" {
+	if err != nil || c.ChannelID != "123" || c.NotionToken != "shared" || c.Model != DefaultOpsAgentModel || c.CloudflareToken != "" || c.NotionWrite {
 		t.Fatalf("%+v %v", c, err)
 	}
 	write("agent_notion_token", "own")
@@ -41,7 +41,8 @@ func TestLoadOpsAgent(t *testing.T) {
 	write("cloudflare_kv_namespace_id", "n")
 	t.Setenv("OPS_AGENT_MODEL", "openrouter/deepseek/x")
 	t.Setenv("OPS_AGENT_CHANNEL_ID", "456")
-	if c, err = LoadOpsAgent(); err != nil || c.NotionToken != "own" || c.Model != "deepseek/x" || c.ChannelID != "456" || c.CloudflareNamespaceID != "n" {
+	t.Setenv("OPS_AGENT_NOTION_WRITE", "true")
+	if c, err = LoadOpsAgent(); err != nil || c.NotionToken != "own" || !c.NotionWrite || c.Model != "deepseek/x" || c.ChannelID != "456" || c.CloudflareNamespaceID != "n" {
 		t.Fatalf("%+v %v", c, err)
 	}
 }

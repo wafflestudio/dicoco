@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -473,8 +474,20 @@ func TestWalksMeetingNotesUntilAnswerIsFoundOrRuledOut(t *testing.T) {
 	}
 }
 
+func TestNotionIsReadOnlyByDefault(t *testing.T) {
+	for _, writable := range []bool{false, true} {
+		f := setup(t, Config{Notion: notion.New("t"), NotionWrite: writable})
+		f.receive("안녕")
+		request := f.model.requests[0]
+		offered := slices.ContainsFunc(request.Tools, func(tool llm.Tool) bool { return tool.Name == "notion_append" })
+		if system := request.Messages[0].Content; offered != writable || strings.Contains(system, promptReadOnly) == writable || strings.Contains(system, promptWrite) != writable {
+			t.Errorf("writable=%t offered=%t", writable, offered)
+		}
+	}
+}
+
 func TestToolSchemasAreValidJSON(t *testing.T) {
-	f := setup(t, Config{Notion: notion.New("t"), Code: &fakeCode{}})
+	f := setup(t, Config{Notion: notion.New("t"), NotionWrite: true, Code: &fakeCode{}})
 	names := map[string]bool{}
 	for _, tool := range (&turn{h: f.Handler, r: &room{}}).tools() {
 		var schema struct {

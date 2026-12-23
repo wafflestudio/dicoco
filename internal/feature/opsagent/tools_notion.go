@@ -57,8 +57,11 @@ func (h *Handler) rows(ctx context.Context, a periodArguments, limit int) (notio
 }
 
 func (h *Handler) notionTools() []harness.Tool {
-	return []harness.Tool{h.notionSearch(), h.notionList(), h.notionFind(), h.notionRead(),
-		h.notionCreate(), h.notionAppend(), h.notionUpdateBlock(), h.notionUpdateProperties()}
+	tools := []harness.Tool{h.notionSearch(), h.notionList(), h.notionFind(), h.notionRead()}
+	if h.NotionWrite {
+		tools = append(tools, h.notionCreate(), h.notionAppend(), h.notionUpdateBlock(), h.notionUpdateProperties())
+	}
+	return tools
 }
 
 func (h *Handler) notionSearch() harness.Tool {

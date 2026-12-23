@@ -24,7 +24,7 @@
 | `notion_list` | 데이터베이스를 기간으로 나열 (예: 이번 달 회의록) |
 | `notion_find` | 기간 안의 페이지 본문을 모두 읽어 단어 찾기. 읽은·빈·실패한 페이지 수를 함께 알려 "없다"의 범위를 분명히 한다. 한 번에 최대 40개. |
 | `notion_read` | 페이지 전체 읽기 |
-| `notion_create_page`, `notion_append`, `notion_update_block`, `notion_update_properties` | 노션 쓰기. 채널에서 요청하거나 동의했을 때만 쓰도록 지시한다. |
+| `notion_create_page`, `notion_append`, `notion_update_block`, `notion_update_properties` | 노션 쓰기. `OPS_AGENT_NOTION_WRITE=true`일 때만 있다. 채널에서 요청하거나 동의했을 때만 쓰도록 지시한다([prompt_write.md](../internal/feature/opsagent/prompt_write.md)). |
 | `discord_channels` | 봇이 읽을 수 있는 채널과 활성 스레드 목록 |
 | `discord_search` | 봇이 읽을 수 있는 서버 전체 메시지를 단어·기간으로 검색 |
 | `discord_read` | 같은 서버의 채널·스레드 메시지 읽기 |
@@ -33,7 +33,7 @@
 
 Discord 도구의 범위는 봇의 채널 권한이 정한다. 봇이 볼 수 있는 비공개 채널의 내용도 운영팀 채널의 답변에 쓰일 수 있으므로, 보이면 안 되는 채널에서는 봇의 `채널 보기` 권한을 뺀다. 메시지가 왔을 때 필요하면 찾아보며, 주기적으로 다른 채널을 읽지는 않는다.
 
-노션 페이지를 삭제·보관·이동하는 기능은 없다. "요청했을 때만 쓴다"는 코드가 아니라 프롬프트의 규칙이므로, 수정하면 안 되는 페이지는 연동에 공유하지 않거나 `agent_notion_token`으로 권한이 좁은 연동을 따로 쓴다.
+노션은 기본으로 읽기만 한다. 쓰기를 켜려면 `OPS_AGENT_NOTION_WRITE=true`를 넣고 노션 연동에도 콘텐츠 입력·업데이트 권한을 준다. 켜도 페이지를 삭제·보관·이동하는 기능은 없다. "요청했을 때만 쓴다"는 코드가 아니라 프롬프트의 규칙이므로, 수정하면 안 되는 페이지는 연동에 공유하지 않거나 `agent_notion_token`으로 권한이 좁은 연동을 따로 쓴다.
 
 ## 설정
 
@@ -42,6 +42,7 @@ Discord 도구의 범위는 봇의 채널 권한이 정한다. 봇이 볼 수 �
 | `OPS_AGENT_ENABLED` | `false` (`enabled` 이미지는 `true`) | 이 기능을 켠다. |
 | `OPS_AGENT_CHANNEL_ID` | `admin_2026_channel_id` 파일 | 다른 채널에서 시험할 때 지정한다. |
 | `OPS_AGENT_MODEL` | `~anthropic/claude-haiku-latest` | OpenRouter 모델 ID. 도구 호출을 지원해야 한다. 이 별칭은 최신 Claude Haiku를 가리킨다. Anthropic 모델에는 프롬프트 캐시를 요청한다. |
+| `OPS_AGENT_NOTION_WRITE` | `false` | 노션에 쓰는 도구를 켠다. |
 | `NOTION_MEETING_DATA_SOURCE_ID` | 없음 | 회의록 데이터베이스의 ID 또는 데이터 소스 ID. TODO 리마인더와 같은 값이다. 없으면 에이전트가 제목으로 찾아 기억한다. |
 | `OPS_AGENT_SECRET_DIRECTORY` | `/var/run/secrets/discord-bot` | 아래 파일이 있는 디렉터리 |
 

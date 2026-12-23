@@ -179,6 +179,7 @@ func newOpsAgent(ctx context.Context, cfg *config.OpsAgent, engine *opencode.Cli
 		ChannelID:       cfg.ChannelID,
 		Model:           llm.New(cfg.OpenRouterKey, cfg.Model),
 		Notion:          notionapi.New(cfg.NotionToken),
+		NotionWrite:     cfg.NotionWrite,
 		MeetingDatabase: cfg.MeetingDatabase,
 	}
 	// Nil pointers must not become non-nil interfaces.
@@ -192,6 +193,6 @@ func newOpsAgent(ctx context.Context, cfg *config.OpsAgent, engine *opencode.Cli
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	handler := opsagent.New(ctx, options)
-	log.Printf("[opsagent] enabled channel=%s model=%s", cfg.ChannelID, cfg.Model)
+	log.Printf("[opsagent] enabled channel=%s model=%s notion_write=%t", cfg.ChannelID, cfg.Model, cfg.NotionWrite)
 	return handler, func() { cancel(); handler.Wait() }
 }

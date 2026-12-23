@@ -22,6 +22,7 @@ type OpsAgent struct {
 	Model           string
 	OpenRouterKey   string
 	NotionToken     string
+	NotionWrite     bool
 	MeetingDatabase string
 	// The Cloudflare fields are all set or all empty.
 	CloudflareAccountID   string
@@ -58,6 +59,9 @@ func LoadOpsAgent() (*OpsAgent, error) {
 		CloudflareAccountID:   read("cloudflare_account_id"),
 		CloudflareNamespaceID: read("cloudflare_kv_namespace_id"),
 		CloudflareToken:       read("cloudflare_kv_token"),
+	}
+	if c.NotionWrite, err = strconv.ParseBool(cmp.Or(os.Getenv("OPS_AGENT_NOTION_WRITE"), "false")); err != nil {
+		problems = append(problems, fmt.Errorf("parse OPS_AGENT_NOTION_WRITE: %w", err))
 	}
 	// OpenCode writes the same aliases with a provider prefix.
 	if name, ok := strings.CutPrefix(c.Model, "openrouter/"); ok && strings.Contains(name, "/") {

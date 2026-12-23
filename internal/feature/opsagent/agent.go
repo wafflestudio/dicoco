@@ -24,6 +24,13 @@ import (
 //go:embed prompt.md
 var prompt string
 
+// promptWrite is added when the agent may change Notion.
+//
+//go:embed prompt_write.md
+var promptWrite string
+
+const promptReadOnly = "# Changing Notion\n\nYou can read Notion but not change it. Do not offer to write or fix anything there. If someone asks you to, say you only have read access and give them the text to paste in.\n"
+
 var kst = time.FixedZone("KST", 9*60*60)
 
 const (
@@ -67,6 +74,8 @@ type Config struct {
 	ChannelID string
 	Model     harness.Completer
 	Notion    *notion.Client
+	// NotionWrite adds the tools that create and edit pages.
+	NotionWrite bool
 	// MeetingDatabase is the default Notion database, or "".
 	MeetingDatabase string
 	// Store may be nil; memory then lasts only until a restart.
@@ -511,7 +520,12 @@ func (h *Handler) history(ctx context.Context, r *room, limit int) string {
 
 func (h *Handler) system(r *room, notes string, notesErr error) string {
 	var s strings.Builder
-	s.WriteString(prompt)
+	s.WriteString(prompt + "\n")
+	if h.NotionWrite {
+		s.WriteString(promptWrite)
+	} else {
+		s.WriteString(promptReadOnly)
+	}
 	if h.MeetingDatabase != "" {
 		s.WriteString("\n`notion_list` and `notion_find` use the operations team's meeting notes database when `database` is omitted.\n")
 	}
