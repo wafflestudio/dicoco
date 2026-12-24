@@ -14,7 +14,13 @@ import (
 	"time"
 )
 
-const defaultURL = "https://openrouter.ai/api/v1"
+const (
+	defaultURL = "https://openrouter.ai/api/v1"
+	// OpenRouter tells apps apart by URL, which need not resolve, and shows
+	// the title in the account's usage.
+	appURL   = "https://dicoco.wafflestudio.com"
+	appTitle = "dicoco"
+)
 
 // Message is one chat message in OpenRouter's wire format.
 type Message struct {
@@ -183,6 +189,10 @@ func (c *Client) complete(ctx context.Context, data []byte) (Message, Usage, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("HTTP-Referer", appURL)
+	req.Header.Set("X-OpenRouter-Title", appTitle)
+	// Read only when a request creates the app; keeps it out of public rankings.
+	req.Header.Set("X-OpenRouter-App-Visibility", "hidden")
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return Message{}, Usage{}, fmt.Errorf("OpenRouter request: %w", err)

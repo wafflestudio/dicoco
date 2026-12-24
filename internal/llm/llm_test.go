@@ -14,6 +14,9 @@ func testClient(t *testing.T, replies ...string) (*Client, *[]map[string]any) {
 	t.Helper()
 	var requests []map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h := r.Header; h.Get("HTTP-Referer") == "" || h.Get("X-OpenRouter-Title") != "dicoco" || h.Get("X-OpenRouter-App-Visibility") != "hidden" {
+			t.Errorf("app headers: %v", h)
+		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		requests = append(requests, body)
