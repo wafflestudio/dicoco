@@ -238,7 +238,7 @@ func (h *Handler) onMessage(botID string, m *discordgo.Message) {
 
 // joinedEmojis are the server emojis the agent adds too once joinCount have.
 // Emojis that people count or that mark work as done do not belong here.
-var joinedEmojis = []string{"jjang", "blobimfine", "blobqq"}
+var joinedEmojis = []string{"jjang", "blobimfine", "blobqq", "thx"}
 
 const joinCount = 2
 
