@@ -300,6 +300,43 @@ func TestWaitsForAPauseUnlessCalled(t *testing.T) {
 	})
 }
 
+func TestLearnsFromDislikeInSilence(t *testing.T) {
+	lesson := "인원 공유 글에는 끼어들지 않기 (👎 보고 짐작)"
+	f := setup(t, Config{}, say("12명 확인했어요. 그리고 …"),
+		say("죄송해요"), call("react", `{"message_id":"5","emoji":"🙏"}`), call("remember", `{"text":"`+lesson+`"}`, "pass", `{}`))
+	f.receive("참여 인원 12명이에요")
+	dislike := func(id string) {
+		f.onReaction(bot, &discordgo.MessageReaction{UserID: "1", MessageID: id, ChannelID: channel, GuildID: "g", Emoji: discordgo.Emoji{Name: "👎"}})
+		f.Wait()
+	}
+	dislike("5")
+	if got := f.model.input(1); !strings.Contains(got, "👎를 받았습니다") || !strings.Contains(got, "디코코(나) #5: 봇이 한 말") {
+		t.Fatalf("input:\n%s", got)
+	}
+	if len(f.discord.sent) != 1 || len(f.discord.reactions) != 0 || !strings.Contains(f.model.input(2), "채널에 반응하지 말고") {
+		t.Fatalf("spoke about the 👎: %q %v", f.discord.texts(), f.discord.reactions)
+	}
+	if notes, err := f.memory.render(context.Background()); err != nil || !strings.Contains(notes, lesson) || strings.Contains(notes, "봇이 한 말") {
+		t.Fatalf("%q %v", notes, err)
+	}
+	// More people disliking the same message add nothing.
+	calls := len(f.model.requests)
+	dislike("5")
+	if len(f.model.requests) != calls {
+		t.Fatal("learned twice from one message")
+	}
+	dislike("6")
+	if len(f.model.requests) == calls {
+		t.Fatal("another message was ignored")
+	}
+	// The next message is an ordinary turn again.
+	f.model.steps = []step{say("네")}
+	f.receive("이제 알겠죠?")
+	if len(f.discord.sent) != 2 {
+		t.Fatalf("%q", f.discord.texts())
+	}
+}
+
 func TestJoinsSharedReaction(t *testing.T) {
 	f := setup(t, Config{})
 	jjang, done := discordgo.Emoji{ID: "1", Name: "jjang"}, discordgo.Emoji{ID: "2", Name: "Done"}
@@ -354,12 +391,11 @@ func TestMemorySummaryAndReset(t *testing.T) {
 	f := setup(t, Config{Store: store}, call("remember", `{"text":"회의록은 2026 폴더"}`, "pass", `{}`), write("요약본"))
 	f.model.tokens = compactTokens + 1
 	f.receive("회의록 2026 폴더로 옮겼어요")
-	f.onReaction(bot, &discordgo.MessageReaction{UserID: "1", MessageID: "5", ChannelID: channel, GuildID: "g", Emoji: discordgo.Emoji{Name: "👎"}})
-	// A restart keeps notes, feedback and the summary.
+	// A restart keeps notes and the summary.
 	g := setup(t, Config{Store: store}, call("forget", `{"id":1}`, "pass", `{}`))
 	g.receive("안녕")
 	system := g.model.requests[0].Messages[0].Content
-	if !strings.Contains(system, "(1, ") || !strings.Contains(system, "회의록은 2026 폴더") || !strings.Contains(system, "[피드백]") || !strings.Contains(g.model.input(0), "요약본") {
+	if !strings.Contains(system, "(1, ") || !strings.Contains(system, "회의록은 2026 폴더") || !strings.Contains(g.model.input(0), "요약본") {
 		t.Fatalf("system:\n%s\ninput:\n%s", system[len(prompt):], g.model.input(0))
 	}
 	g.receive("/new", mention)
@@ -451,9 +487,13 @@ func TestLongMemoryIsTidied(t *testing.T) {
 	ctx, store := context.Background(), &volatile{}
 	seed := &memory{store: store}
 	for i := range tidyAbove {
-		if _, err := seed.add(ctx, fmt.Sprintf("사실 %d번", i+1), i < 2); err != nil {
+		if _, err := seed.add(ctx, fmt.Sprintf("사실 %d번", i+1)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	seed.notes[0].Feedback = true // Written by an older version.
+	if err := seed.save(ctx, seed.notes); err != nil {
+		t.Fatal(err)
 	}
 	saved := func() string {
 		data, _ := store.Get(ctx, memoryKey)
@@ -462,7 +502,7 @@ func TestLongMemoryIsTidied(t *testing.T) {
 	var f *fixture
 	plan := func(llm.Request) (llm.Message, error) {
 		// Changes made while the model works must survive.
-		if _, err := f.memory.add(ctx, "그 사이 저장", false); err != nil {
+		if _, err := f.memory.add(ctx, "그 사이 저장"); err != nil {
 			t.Error(err)
 		}
 		if err := f.memory.remove(ctx, 9); err != nil {
@@ -495,7 +535,7 @@ func TestFailedTidyKeepsMemory(t *testing.T) {
 	ctx, store := context.Background(), &volatile{}
 	seed := &memory{store: store}
 	for i := range tidyAbove + 1 {
-		if _, err := seed.add(ctx, fmt.Sprint("사실 ", i), false); err != nil {
+		if _, err := seed.add(ctx, fmt.Sprint("사실 ", i)); err != nil {
 			t.Fatal(err)
 		}
 	}

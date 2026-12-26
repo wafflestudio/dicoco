@@ -127,6 +127,7 @@ type room struct {
 	reset      bool
 	lastActive time.Time
 	sent       []string  // recent own messages, to recognize their echoes
+	disliked   []string  // recent own messages whose 👎 was already handled
 	heard      time.Time // when a person last wrote
 	spokeAt    time.Time
 
@@ -141,7 +142,7 @@ type room struct {
 
 type entry struct {
 	message *discordgo.Message
-	// passive entries (other bots, feedback) are context and start no turn.
+	// passive entries (messages of other bots) are context and start no turn.
 	passive bool
 	called  bool
 	note    string
@@ -242,8 +243,15 @@ var joinedEmojis = []string{"jjang", "blobimfine", "blobqq", "thx"}
 
 const joinCount = 2
 
-// onReaction joins in with a shared reaction and records a 👎 on the agent's
-// own message as feedback. Neither calls the model.
+// dislikeNote asks the model to learn from a 👎. The usual reason is stated
+// because the reaction itself gives none.
+const dislikeNote = `[시스템] 내가 한 아래 말에 👎를 받았습니다. 이유는 나오지 않았습니다.
+%s
+앞뒤 대화를 보고 이유를 짐작하세요. 나를 부르지 않은 대화였다면 보통은 굳이 필요 없는 끼어들기였다는 뜻입니다. 내용이 틀렸거나 말이 길었던 것이 분명할 때만 다르게 보세요. 누가 이유를 말했다면 그 말을 따르세요.
+다음에 비슷한 상황에서 어떻게 할지를 어떤 상황인지 드러나게 한 문장으로 remember 하고, 짐작한 것이면 끝에 "(👎 보고 짐작)"을 붙이세요. 비슷한 기억이 있으면 forget으로 지우고 합쳐서 적으세요. 이 일에 대해서는 채널에 아무 말도 하지 마세요.`
+
+// onReaction joins in with a shared reaction, without calling the model, and
+// lets the agent learn from a 👎 on its own message.
 func (h *Handler) onReaction(botID string, reaction *discordgo.MessageReaction) {
 	if h.DMOnly || reaction == nil || reaction.UserID == botID || reaction.GuildID == "" || !h.inScope(reaction.ChannelID) {
 		return
@@ -272,13 +280,16 @@ func (h *Handler) onReaction(botID string, reaction *discordgo.MessageReaction) 
 	if m.Author == nil || m.Author.ID != botID {
 		return
 	}
-	feedback := "내가 한 이 말에 👎를 받음: \"" + clip(strings.Join(strings.Fields(m.Content), " "), 200) + "\""
-	if _, err := h.memory.add(ctx, feedback, true); err != nil {
-		log.Printf("[opsagent] save feedback: %v", err)
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.room(reaction.ChannelID, reaction.GuildID, botID).observe(entry{passive: true, note: "[시스템] " + feedback})
+	r := h.room(reaction.ChannelID, reaction.GuildID, botID)
+	if h.ctx.Err() != nil || slices.Contains(r.disliked, m.ID) {
+		return
+	}
+	r.disliked = append(r.disliked, m.ID)
+	r.disliked = r.disliked[max(0, len(r.disliked)-20):]
+	r.inbox = append(r.inbox, entry{note: fmt.Sprintf(dislikeNote, renderMessage(m, botID))})
+	h.start(r)
 }
 
 // room returns the conversation of a channel. h.mu must be held.
@@ -394,7 +405,10 @@ type turn struct {
 	h *Handler
 	r *room
 	// called means a person addressed the agent, so it must answer.
-	called   bool
+	called bool
+	// heard means a person wrote something. Without it the turn only learns
+	// from a 👎 and must stay silent.
+	heard    bool
 	spoke    bool
 	reviewed bool
 	nudged   bool
@@ -423,6 +437,7 @@ func (t *turn) drain() string {
 		s.WriteString(renderMessage(e.message, t.r.botID) + "\n")
 		t.lastID = e.message.ID
 		called = called || e.called
+		t.heard = t.heard || !e.passive
 	}
 	if called {
 		t.called = true

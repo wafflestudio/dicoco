@@ -58,6 +58,8 @@ func (t *turn) tools() []harness.Tool {
 	return tools
 }
 
+var errNothingSaid = errors.New("새 메시지가 없습니다. 채널에 반응하지 말고 할 일을 마친 뒤 pass를 호출하세요")
+
 func (t *turn) say() harness.Tool {
 	type arguments struct {
 		Text    string `json:"text"`
@@ -76,6 +78,9 @@ func (t *turn) say() harness.Tool {
 		}
 		if strings.TrimSpace(a.Text) == "" {
 			return harness.Result{}, errors.New("보낼 내용이 없습니다. 말하지 않으려면 pass를 호출하세요")
+		}
+		if !t.heard {
+			return harness.Result{}, errNothingSaid
 		}
 		t.h.mu.Lock()
 		arrived := t.r.pending()
@@ -106,6 +111,9 @@ func (t *turn) react() harness.Tool {
 			MessageID string `json:"message_id"`
 			Emoji     string `json:"emoji"`
 		}) (string, error) {
+			if !t.heard {
+				return "", errNothingSaid
+			}
 			err := t.h.discord.MessageReactionAdd(t.r.id, strings.TrimPrefix(a.MessageID, "#"), strings.TrimSpace(a.Emoji), discordgo.WithContext(ctx))
 			if err != nil {
 				return "", fmt.Errorf("리액션 실패: %w", err)
@@ -136,7 +144,7 @@ func (t *turn) remember() harness.Tool {
 		func(ctx context.Context, a struct {
 			Text string `json:"text"`
 		}) (string, error) {
-			id, err := t.h.memory.add(ctx, a.Text, false)
+			id, err := t.h.memory.add(ctx, a.Text)
 			if err != nil {
 				return "", err
 			}
