@@ -28,18 +28,20 @@ type fakeDiscord struct {
 	mu        sync.Mutex
 	sent      []*discordgo.MessageSend
 	reactions []string
-	typing    int
-	history   []*discordgo.Message
-	guild     string
-	searched  string
-	limit     int
+	// shown are the reactions already on every message.
+	shown    []*discordgo.MessageReactions
+	typing   int
+	history  []*discordgo.Message
+	guild    string
+	searched string
+	limit    int
 }
 
 func (f *fakeDiscord) Channel(id string, _ ...discordgo.RequestOption) (*discordgo.Channel, error) {
 	return &discordgo.Channel{ID: id, GuildID: f.guild, Name: "ch" + id}, nil
 }
 func (f *fakeDiscord) ChannelMessage(_, id string, _ ...discordgo.RequestOption) (*discordgo.Message, error) {
-	return &discordgo.Message{ID: id, Content: "봇이 한 말", Author: &discordgo.User{ID: bot, Bot: true}}, nil
+	return &discordgo.Message{ID: id, Content: "봇이 한 말", Author: &discordgo.User{ID: bot, Bot: true}, Reactions: f.shown}, nil
 }
 func (f *fakeDiscord) ChannelMessages(_ string, limit int, _, _, _ string, _ ...discordgo.RequestOption) ([]*discordgo.Message, error) {
 	f.limit = limit
@@ -296,6 +298,39 @@ func TestWaitsForAPauseUnlessCalled(t *testing.T) {
 		}
 		f.Wait()
 	})
+}
+
+func TestJoinsSharedReaction(t *testing.T) {
+	f := setup(t, Config{})
+	jjang, done := discordgo.Emoji{ID: "1", Name: "jjang"}, discordgo.Emoji{ID: "2", Name: "Done"}
+	for _, c := range []struct {
+		name    string
+		emoji   discordgo.Emoji
+		count   int
+		me      bool
+		user    string
+		channel string
+		want    string
+	}{
+		{"one person", jjang, 1, false, "1", channel, ""},
+		{"two people", jjang, 2, false, "1", channel, "5jjang:1"},
+		{"thread", jjang, 3, false, "1", "200", "5jjang:1"},
+		{"already there", jjang, 3, true, "1", channel, ""},
+		{"own reaction", jjang, 2, false, bot, channel, ""},
+		{"other channel", jjang, 2, false, "1", "300", ""},
+		{"other emoji", done, 5, false, "1", channel, ""},
+		{"vote", discordgo.Emoji{Name: "👍"}, 5, false, "1", channel, ""},
+	} {
+		f.discord.reactions = nil
+		f.discord.shown = []*discordgo.MessageReactions{{Count: 9, Emoji: &discordgo.Emoji{ID: "3", Name: "jjang"}, Me: true}, {Count: c.count, Me: c.me, Emoji: &c.emoji}}
+		f.onReaction(bot, &discordgo.MessageReaction{UserID: c.user, MessageID: "5", ChannelID: c.channel, GuildID: "g", Emoji: c.emoji})
+		if got := strings.Join(f.discord.reactions, ","); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	if len(f.model.requests) != 0 {
+		t.Error("a reaction must not call the model")
+	}
 }
 
 func TestFailures(t *testing.T) {

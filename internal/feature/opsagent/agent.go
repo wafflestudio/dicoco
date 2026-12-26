@@ -236,16 +236,37 @@ func (h *Handler) onMessage(botID string, m *discordgo.Message) {
 	h.start(r)
 }
 
-// onReaction records a 👎 on the agent's own message as feedback.
+// joinedEmojis are the server emojis the agent adds too once joinCount have.
+// Emojis that people count or that mark work as done do not belong here.
+var joinedEmojis = []string{"jjang", "blobimfine"}
+
+const joinCount = 2
+
+// onReaction joins in with a shared reaction and records a 👎 on the agent's
+// own message as feedback. Neither calls the model.
 func (h *Handler) onReaction(botID string, reaction *discordgo.MessageReaction) {
-	if h.DMOnly || reaction == nil || reaction.UserID == botID || reaction.Emoji.Name != "👎" || reaction.GuildID == "" || !h.inScope(reaction.ChannelID) {
+	if h.DMOnly || reaction == nil || reaction.UserID == botID || reaction.GuildID == "" || !h.inScope(reaction.ChannelID) {
+		return
+	}
+	join := reaction.Emoji.ID != "" && slices.Contains(joinedEmojis, reaction.Emoji.Name)
+	if !join && reaction.Emoji.Name != "👎" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, 30*time.Second)
 	defer cancel()
 	m, err := h.discord.ChannelMessage(reaction.ChannelID, reaction.MessageID, discordgo.WithContext(ctx))
 	if err != nil {
-		log.Printf("[opsagent] read message for feedback: %v", err)
+		log.Printf("[opsagent] read message for a reaction: %v", err)
+		return
+	}
+	if join {
+		for _, r := range m.Reactions {
+			if r.Emoji != nil && r.Emoji.ID == reaction.Emoji.ID && r.Count >= joinCount && !r.Me {
+				if err := h.discord.MessageReactionAdd(reaction.ChannelID, reaction.MessageID, reaction.Emoji.APIName(), discordgo.WithContext(ctx)); err != nil {
+					log.Printf("[opsagent] join a reaction: %v", err)
+				}
+			}
+		}
 		return
 	}
 	if m.Author == nil || m.Author.ID != botID {
