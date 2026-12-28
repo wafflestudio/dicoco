@@ -106,6 +106,8 @@ type Handler struct {
 	discord discordAPI
 	inScope func(channelID string) bool
 	memory  *memory
+	// reminders are checked by watchReminders.
+	reminders *reminders
 	// forgetful means there is no store that survives a restart.
 	forgetful bool
 	now       func() time.Time
@@ -124,6 +126,7 @@ type room struct {
 	dm                 bool
 	// The fields below are guarded by Handler.mu.
 	inbox      []entry
+	due        []*delivery
 	running    bool
 	reset      bool
 	lastActive time.Time
@@ -155,7 +158,7 @@ func New(ctx context.Context, config Config) *Handler {
 	if forgetful {
 		config.Store = &volatile{}
 	}
-	return &Handler{Config: config, forgetful: forgetful, ctx: ctx, memory: &memory{store: config.Store}, now: time.Now, pace: defaultPace,
+	return &Handler{Config: config, forgetful: forgetful, ctx: ctx, memory: &memory{store: config.Store}, reminders: &reminders{store: config.Store}, now: time.Now, pace: defaultPace,
 		rooms: make(map[string]*room), slots: make(chan struct{}, 2)}
 }
 
@@ -192,6 +195,7 @@ func (h *Handler) Register(s *discordgo.Session) {
 			h.onReaction(id, r.MessageReaction)
 		}
 	})
+	h.wait.Go(func() { h.watchReminders(botID) })
 }
 
 func (h *Handler) onMessage(botID string, m *discordgo.Message) {
@@ -336,7 +340,7 @@ func (h *Handler) start(r *room) {
 	h.wait.Go(func() {
 		for {
 			h.mu.Lock()
-			if h.ctx.Err() != nil || (!r.pending() && !r.reset) {
+			if h.ctx.Err() != nil || (!r.pending() && !r.reset && len(r.due) == 0) {
 				r.running = false
 				h.mu.Unlock()
 				return
@@ -351,11 +355,18 @@ func (h *Handler) start(r *room) {
 			h.mu.Lock()
 			reset := r.reset
 			r.reset = false
+			var due *delivery
+			if !reset && len(r.due) > 0 {
+				due, r.due = r.due[0], r.due[1:]
+			}
 			h.mu.Unlock()
-			if reset {
+			switch {
+			case reset:
 				h.resetRoom(r)
-			} else {
-				h.turn(r)
+			case due != nil:
+				h.deliver(r, due)
+			default:
+				h.turn(r, nil)
 			}
 			<-h.slots
 		}
@@ -368,7 +379,7 @@ func (h *Handler) settle(r *room) {
 	started := time.Now()
 	for {
 		h.mu.Lock()
-		urgent := r.reset || slices.ContainsFunc(r.inbox, func(e entry) bool { return e.called }) ||
+		urgent := r.reset || len(r.due) > 0 || slices.ContainsFunc(r.inbox, func(e entry) bool { return e.called }) ||
 			(!r.spokeAt.IsZero() && time.Since(r.spokeAt) < h.pace.talking)
 		wait := min(h.pace.quiet-time.Since(r.heard), h.pace.limit-time.Since(started))
 		h.mu.Unlock()
@@ -407,6 +418,11 @@ type turn struct {
 	r *room
 	// called means a person addressed the agent, so it must answer.
 	called bool
+	// calls maps the messages that addressed the agent to their authors.
+	calls map[string]string
+	// due is the reminder this turn delivers. Such a turn leaves new messages
+	// to the next one.
+	due *delivery
 	// heard means a person wrote something. Without it the turn only learns
 	// from a 👎 and must stay silent.
 	heard    bool
@@ -421,6 +437,9 @@ type turn struct {
 
 // drain takes unread entries and renders them as model input.
 func (t *turn) drain() string {
+	if t.due != nil {
+		return ""
+	}
 	t.h.mu.Lock()
 	entries := t.r.inbox
 	t.r.inbox = nil
@@ -438,7 +457,10 @@ func (t *turn) drain() string {
 		}
 		s.WriteString(renderMessage(e.message, t.r.botID) + "\n")
 		t.lastID = e.message.ID
-		called = called || e.called
+		if e.called {
+			called = true
+			t.calls[e.message.ID] = e.message.Author.ID
+		}
 		t.heard = t.heard || !e.passive
 	}
 	if called {
@@ -448,10 +470,11 @@ func (t *turn) drain() string {
 	return s.String()
 }
 
-func (h *Handler) turn(r *room) {
+// turn runs the model once over the new messages, or over a due reminder.
+func (h *Handler) turn(r *room, due *delivery) {
 	ctx, cancel := context.WithTimeout(h.ctx, turnTimeout)
 	defer cancel()
-	t := &turn{h: h, r: r}
+	t := &turn{h: h, r: r, due: due, calls: make(map[string]string)}
 	defer t.stopTyping()
 	started := h.now()
 	if r.guildID == "" {
@@ -479,7 +502,11 @@ func (h *Handler) turn(r *room) {
 		first += notesChange(r.notes, notes)
 		r.notes = notes
 	}
-	r.session.Messages = append(r.session.Messages, llm.Message{Role: "user", Content: first + t.drain()})
+	input := t.drain()
+	if due != nil {
+		input = h.describe(ctx, r, due)
+	}
+	r.session.Messages = append(r.session.Messages, llm.Message{Role: "user", Content: first + input})
 	loop := &harness.Loop{Model: h.Model, Tools: t.tools(), MaxSteps: maxSteps, Reserve: turnReserve, ElideTokens: elideTokens}
 	steps, cost := 0, r.session.Cost
 	err := loop.Run(ctx, r.session, harness.Hooks{
@@ -689,6 +716,11 @@ func notesChange(before, after string) string {
 
 // send posts text and returns the ID of its first message. It never pings.
 func (h *Handler) send(ctx context.Context, r *room, text, replyTo string) (string, error) {
+	return h.post(ctx, r, text, replyTo, "")
+}
+
+// post is send with one user who may be pinged, or "".
+func (h *Handler) post(ctx context.Context, r *room, text, replyTo, ping string) (string, error) {
 	first := ""
 	for i, part := range discord.SplitMessage(text) {
 		// Discord trims messages, and the echo must match what is recorded.
@@ -696,6 +728,9 @@ func (h *Handler) send(ctx context.Context, r *room, text, replyTo string) (stri
 			continue
 		}
 		message := &discordgo.MessageSend{Content: part, AllowedMentions: &discordgo.MessageAllowedMentions{Parse: []discordgo.AllowedMentionType{}}}
+		if ping != "" {
+			message.AllowedMentions.Users = []string{ping}
+		}
 		if i == 0 && replyTo != "" {
 			failIfNotExists := false
 			message.Reference = &discordgo.MessageReference{MessageID: replyTo, ChannelID: r.id, FailIfNotExists: &failIfNotExists}

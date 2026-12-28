@@ -27,6 +27,7 @@ const (
 type fakeDiscord struct {
 	mu        sync.Mutex
 	sent      []*discordgo.MessageSend
+	sendErr   error
 	reactions []string
 	// shown are the reactions already on every message.
 	shown    []*discordgo.MessageReactions
@@ -50,6 +51,9 @@ func (f *fakeDiscord) ChannelMessages(_ string, limit int, _, _, _ string, _ ...
 func (f *fakeDiscord) ChannelMessageSendComplex(_ string, m *discordgo.MessageSend, _ ...discordgo.RequestOption) (*discordgo.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.sendErr != nil {
+		return nil, f.sendErr
+	}
 	f.sent = append(f.sent, m)
 	return &discordgo.Message{ID: "s1"}, nil
 }

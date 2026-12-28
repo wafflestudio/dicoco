@@ -52,7 +52,7 @@ func (t *turn) tools() []harness.Tool {
 	if t.h.Notion != nil {
 		tools = append(tools, t.h.notionTools()...)
 	}
-	tools = append(tools, t.discordChannels(), t.discordSearch(), t.discordRead(), t.remember(), t.forget())
+	tools = append(tools, t.discordChannels(), t.discordSearch(), t.discordRead(), t.remember(), t.forget(), t.remind(), t.listReminders())
 	if t.h.Code != nil {
 		tools = append(tools, t.askCode())
 	}
@@ -79,6 +79,13 @@ func (t *turn) say() harness.Tool {
 		}
 		if strings.TrimSpace(a.Text) == "" {
 			return harness.Result{}, errors.New("보낼 내용이 없습니다. 말하지 않으려면 pass를 호출하세요")
+		}
+		if t.due != nil {
+			if err := t.h.remindNow(ctx, t.r, t.due, a.Text); err != nil && !t.due.sent {
+				return harness.Result{}, err
+			}
+			t.spoke = true
+			return harness.Result{Text: "보냈습니다.", End: true}, nil
 		}
 		if !t.heard {
 			return harness.Result{}, errNothingSaid
