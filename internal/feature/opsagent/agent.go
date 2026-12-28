@@ -16,6 +16,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/wafflestudio/dicoco/internal/discord"
+	"github.com/wafflestudio/dicoco/internal/githubauth"
 	"github.com/wafflestudio/dicoco/internal/harness"
 	"github.com/wafflestudio/dicoco/internal/llm"
 	"github.com/wafflestudio/dicoco/internal/notion"
@@ -95,7 +96,8 @@ type Config struct {
 	// MeetingDatabase is the default Notion database, or "".
 	MeetingDatabase string
 	// Store may be nil; memory then lasts only until a restart.
-	Store Store
+	Store  Store
+	GitHub *githubauth.Reader
 	// Code may be nil.
 	Code CodeEngine
 }
@@ -420,6 +422,7 @@ type turn struct {
 	called bool
 	// calls maps the messages that addressed the agent to their authors.
 	calls map[string]string
+	repos []string
 	// due is the reminder this turn delivers. Such a turn leaves new messages
 	// to the next one.
 	due *delivery
@@ -460,6 +463,9 @@ func (t *turn) drain() string {
 		if e.called {
 			called = true
 			t.calls[e.message.ID] = e.message.Author.ID
+			if t.h.GitHub != nil && !e.message.Author.Bot {
+				t.repos = append(t.repos, namedRepos(e.message.Content)...)
+			}
 		}
 		t.heard = t.heard || !e.passive
 	}

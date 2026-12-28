@@ -87,27 +87,8 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("AGENT_ONLY requires AGENT_ENABLED")
 	}
 	if cfg.AgentEnabled {
-		idFile := os.Getenv("GITHUB_APP_ID_FILE")
-		if idFile == "" {
-			idFile = "/var/run/secrets/discord-bot/github_app_id"
-		}
-		cfg.GitHubPrivateKeyFile = os.Getenv("GITHUB_APP_PRIVATE_KEY_FILE")
-		if cfg.GitHubPrivateKeyFile == "" {
-			cfg.GitHubPrivateKeyFile = "/var/run/secrets/github-app/private-key.pem"
-		}
-		id, idErr := os.ReadFile(idFile)
-		_, keyErr := os.Stat(cfg.GitHubPrivateKeyFile)
-		if !os.IsNotExist(idErr) || !os.IsNotExist(keyErr) {
-			if idErr != nil {
-				return Config{}, fmt.Errorf("read GitHub App ID file: %w", idErr)
-			}
-			if keyErr != nil {
-				return Config{}, fmt.Errorf("read GitHub App key file: %w", keyErr)
-			}
-			cfg.GitHubAppID = strings.TrimSpace(string(id))
-			if cfg.GitHubAppID == "" {
-				return Config{}, fmt.Errorf("GitHub App ID file is empty")
-			}
+		if err := cfg.LoadGitHubApp(); err != nil {
+			return Config{}, err
 		}
 		if cfg.OpenCodeBinary == "" {
 			cfg.OpenCodeBinary = "opencode"
@@ -151,4 +132,31 @@ func Load() (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// LoadGitHubApp leaves GitHubAppID empty when neither secret is mounted.
+func (cfg *Config) LoadGitHubApp() error {
+	idFile := os.Getenv("GITHUB_APP_ID_FILE")
+	if idFile == "" {
+		idFile = "/var/run/secrets/discord-bot/github_app_id"
+	}
+	cfg.GitHubPrivateKeyFile = os.Getenv("GITHUB_APP_PRIVATE_KEY_FILE")
+	if cfg.GitHubPrivateKeyFile == "" {
+		cfg.GitHubPrivateKeyFile = "/var/run/secrets/github-app/private-key.pem"
+	}
+	id, idErr := os.ReadFile(idFile)
+	_, keyErr := os.Stat(cfg.GitHubPrivateKeyFile)
+	if !os.IsNotExist(idErr) || !os.IsNotExist(keyErr) {
+		if idErr != nil {
+			return fmt.Errorf("read GitHub App ID file: %w", idErr)
+		}
+		if keyErr != nil {
+			return fmt.Errorf("read GitHub App key file: %w", keyErr)
+		}
+		cfg.GitHubAppID = strings.TrimSpace(string(id))
+		if cfg.GitHubAppID == "" {
+			return fmt.Errorf("GitHub App ID file is empty")
+		}
+	}
+	return nil
 }

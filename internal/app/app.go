@@ -192,6 +192,17 @@ func newOpsAgent(ctx context.Context, cfg *config.OpsAgent, engine *opencode.Cli
 		NotionWrite:     cfg.NotionWrite,
 		MeetingDatabase: cfg.MeetingDatabase,
 	}
+	var githubConfig config.Config
+	if err := githubConfig.LoadGitHubApp(); err != nil {
+		log.Printf("[opsagent] GitHub disabled: %v", err)
+	} else if githubConfig.GitHubAppID != "" {
+		app, err := githubauth.New(githubConfig.GitHubAppID, githubConfig.GitHubPrivateKeyFile)
+		if err != nil {
+			log.Printf("[opsagent] GitHub disabled: %v", err)
+		} else {
+			options.GitHub = app.Reader()
+		}
+	}
 	// Nil pointers must not become non-nil interfaces.
 	if engine != nil {
 		options.Code = engine

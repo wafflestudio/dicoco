@@ -1,5 +1,4 @@
-// Package githubauth supplies short-lived GitHub App credentials to the normal
-// gh CLI. Repository investigation and reviews are performed by OpenCode/gh.
+// Package githubauth supplies GitHub App credentials for gh and read-only REST queries.
 package githubauth
 
 import (
@@ -111,6 +110,10 @@ func (a *App) request(ctx context.Context, method, path, jwt string, body, out a
 }
 
 func (a *App) token(ctx context.Context) (string, time.Time, error) {
+	return a.installationToken(ctx, "write")
+}
+
+func (a *App) installationToken(ctx context.Context, pullRequests string) (string, time.Time, error) {
 	jwt, err := a.jwt(time.Now())
 	if err != nil {
 		return "", time.Time{}, err
@@ -132,7 +135,7 @@ func (a *App) token(ctx context.Context) (string, time.Time, error) {
 		Expires time.Time `json:"expires_at"`
 	}
 	// Do not inherit other permissions that may have been granted to the App.
-	permissions := map[string]any{"permissions": map[string]string{"contents": "read", "pull_requests": "write", "metadata": "read"}}
+	permissions := map[string]any{"permissions": map[string]string{"contents": "read", "pull_requests": pullRequests, "metadata": "read"}}
 	if err := a.request(ctx, "POST", fmt.Sprintf("/app/installations/%d/access_tokens", installation.ID), jwt, permissions, &response); err != nil {
 		return "", time.Time{}, err
 	}

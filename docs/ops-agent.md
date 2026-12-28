@@ -33,9 +33,12 @@
 | `discord_read` | 같은 서버의 채널·스레드 메시지 읽기 |
 | `remember`, `forget` | 재시작 뒤에도 남는 기억. 나중에 쓸모 있겠다고 판단하면 시키지 않아도 저장한다. 50개를 넘으면 자동으로 정리한다. |
 | `remind`, `reminders` | 알림 예약, 목록과 취소. 예약과 취소는 봇을 직접 부른 메시지로만 할 수 있다. DM에서 한 예약은 채널의 목록에 나오지 않는다. |
+| `github_read` | OpenCode 없이 GitHub REST API로 봇을 직접 부른 메시지에서 지정한 wafflestudio 저장소의 커밋 목록·수와 PR 목록만 조회한다. 예를 들어 `wafflestudio/dicoco`, GitHub 링크, `dicoco 레포`, `dicoco 커밋 수`처럼 지정한다. 이전 대화에서 저장소를 추측하거나 조직 전체를 탐색하지 않는다. 목록은 페이지당 20개다. 커밋은 기본 브랜치 또는 지정한 브랜치에서 작성자 로그인과 기간으로 필터링한다. |
 | `ask_code_agent` | 코드·PR 질문을 OpenCode 에이전트에 맡기기. 봇을 직접 부른 대화가 아니면 GitHub에 게시할 수 없는 세션을 쓴다. `AGENT_ENABLED=true`일 때만 있다. 현재 `ops-only` 배포에서는 제공하지 않는다. |
 
 Discord 도구의 범위는 봇의 채널 권한이 정한다. 봇이 볼 수 있는 비공개 채널의 내용도 운영팀 채널의 답변에 쓰일 수 있으므로, 보이면 안 되는 채널에서는 봇의 `채널 보기` 권한을 뺀다. 메시지가 왔을 때 필요하면 찾아보며, 주기적으로 다른 채널을 읽지는 않는다.
+
+GitHub 조회는 기존 GitHub App의 `github_app_id`와 `/var/run/secrets/github-app/private-key.pem`을 사용한다. 경로는 `GITHUB_APP_ID_FILE`, `GITHUB_APP_PRIVATE_KEY_FILE`로 바꿀 수 있다. 둘 다 없으면 도구를 등록하지 않는다. 운영팀 채널과 허용된 DM에서 앱이 접근할 수 있는 비공개 저장소의 활동도 조회할 수 있다. 설치 토큰은 Contents, Pull requests, Metadata 읽기만 요청한다. 토큰은 메모리에 캐시하며 만료 5분 전부터 다음 조회 때 갱신한다.
 
 노션은 기본으로 읽기만 한다. 쓰기를 켜려면 `OPS_AGENT_NOTION_WRITE=true`를 넣고 노션 연동에도 콘텐츠 입력·업데이트 권한을 준다. 켜도 페이지를 삭제·보관·이동하는 기능은 없다. "요청했을 때만 쓴다"는 코드가 아니라 프롬프트의 규칙이므로, 수정하면 안 되는 페이지는 연동에 공유하지 않거나 `agent_notion_token`으로 권한이 좁은 연동을 따로 쓴다.
 
