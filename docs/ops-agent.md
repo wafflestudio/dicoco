@@ -33,7 +33,7 @@
 | `discord_read` | 같은 서버의 채널·스레드 메시지 읽기 |
 | `remember`, `forget` | 재시작 뒤에도 남는 기억. 나중에 쓸모 있겠다고 판단하면 시키지 않아도 저장한다. 50개를 넘으면 자동으로 정리한다. |
 | `remind`, `reminders` | 알림 예약, 목록과 취소. 예약과 취소는 봇을 직접 부른 메시지로만 할 수 있다. DM에서 한 예약은 채널의 목록에 나오지 않는다. |
-| `ask_code_agent` | 코드·PR 질문을 OpenCode 에이전트에 맡기기. 봇을 직접 부른 대화가 아니면 GitHub에 게시할 수 없는 세션을 쓴다. `AGENT_ENABLED=true`일 때만 있다. |
+| `ask_code_agent` | 코드·PR 질문을 OpenCode 에이전트에 맡기기. 봇을 직접 부른 대화가 아니면 GitHub에 게시할 수 없는 세션을 쓴다. `AGENT_ENABLED=true`일 때만 있다. 현재 `ops-only` 배포에서는 제공하지 않는다. |
 
 Discord 도구의 범위는 봇의 채널 권한이 정한다. 봇이 볼 수 있는 비공개 채널의 내용도 운영팀 채널의 답변에 쓰일 수 있으므로, 보이면 안 되는 채널에서는 봇의 `채널 보기` 권한을 뺀다. 메시지가 왔을 때 필요하면 찾아보며, 주기적으로 다른 채널을 읽지는 않는다.
 
@@ -43,7 +43,7 @@ Discord 도구의 범위는 봇의 채널 권한이 정한다. 봇이 볼 수 �
 
 | 환경변수 | 기본값 | 설명 |
 |---|---|---|
-| `OPS_AGENT_ENABLED` | `false` (`enabled` 이미지는 `true`) | 이 기능을 켠다. |
+| `OPS_AGENT_ENABLED` | `false` (`ops-only`와 `enabled` 이미지는 `true`) | 이 기능을 켠다. |
 | `OPS_AGENT_CHANNEL_ID` | `admin_2026_channel_id` 파일 | 다른 채널에서 시험할 때 지정한다. |
 | `OPS_AGENT_MODEL` | `~deepseek/deepseek-flash-latest` | OpenRouter 모델 ID. 도구 호출을 지원해야 한다. 이 별칭은 최신 DeepSeek Flash를 가리킨다. 요청을 처리하는 업체는 OpenRouter가 고르므로 데이터 보관 정책은 OpenRouter 계정 설정에서 제한한다. `~anthropic/claude-haiku-latest`로 바꿀 수도 있으며, Anthropic 모델에는 프롬프트 캐시를 요청한다. |
 | `OPS_AGENT_DM_ONLY` | `false` | 시험 모드. 운영팀 채널에는 답하지 않고 지정한 사람의 DM에서만 답한다. 사용자 ID가 없으면 채널로 넘어가지 않고 이 기능을 끈다. |

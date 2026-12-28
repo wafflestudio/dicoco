@@ -1,12 +1,12 @@
 # OpenCode 에이전트 운영 안내
 
-배포 워크플로는 `AGENT_VARIANT=enabled`로 OpenCode와 GitHub CLI를 포함한 이미지를 만든다. 이 이미지는 `AGENT_ENABLED=true`가 기본이라 별도 설정 없이 에이전트를 시작하고, 기본 이미지(`disabled`)는 `AGENT_ENABLED=false`다. 코드 기본값은 `false`이므로 이미지 밖에서 실행할 때는 `AGENT_ENABLED=true`를 명시한다. 로컬 이미지는 `docker build --build-arg AGENT_VARIANT=enabled .`로 만든다.
+배포 워크플로는 `AGENT_VARIANT=ops-only`로 운영팀 에이전트만 켠다. 이 이미지와 기본 이미지(`disabled`)에는 OpenCode와 GitHub CLI가 없다. OpenCode를 복구하려면 `.github/workflows/deploy.yml`의 `AGENT_VARIANT`를 `enabled`로 바꿔 다시 배포한다. 로컬에서는 `docker build --build-arg AGENT_VARIANT=enabled .`로 만든다.
 
 기본 모델은 OpenRouter의 `~deepseek/deepseek-flash-latest`이다. 이 별칭은 최신 DeepSeek Flash 모델을 가리키며 실제 요청을 처리한 모델의 요금이 적용된다. OpenCode 전체 ID는 `openrouter/~deepseek/deepseek-flash-latest`이다. 에이전트 전용 OpenRouter 키를 사용하며, ops reminder의 `openrouter_key`와는 별개다.
 
 운영팀 채널(`admin_2026_channel_id`)과 그 스레드는 [운영팀 에이전트](ops-agent.md)가 켜져 있으면 그쪽에서 답한다. 이 문서는 나머지 채널의 멘션 기반 에이전트를 설명한다.
 
-**지금 배포 이미지에서는 멘션 응답이 꺼져 있다(`AGENT_MENTIONS=false`).** OpenCode는 계속 실행되지만 운영팀 에이전트가 맡긴 코드·PR 질문만 처리한다. 다시 켜려면 배포 환경변수에 `AGENT_MENTIONS=true`를 넣는다. 아래의 멘션 사용법은 켰을 때의 동작이다. 꺼져 있으면 다른 채널에서 멘션하거나 DM에서 봇을 태그해도 답하지 않는다.
+`enabled` 이미지에서도 멘션 응답은 기본으로 꺼져 있다(`AGENT_MENTIONS=false`). 운영팀의 코드·PR 조사 위임 외에 아래 멘션 기능도 쓰려면 `AGENT_MENTIONS=true`를 설정한다.
 
 ## 실행 구조와 사용법
 
@@ -136,7 +136,7 @@ Go API 연동은 OpenCode 2.1.4에서 실측 검증했고, 최신 버전의 API 
 
 기존 배포에 필요한 변경:
 
-1. 이미지 빌드는 `AGENT_VARIANT=enabled`이다. 이미지가 `AGENT_ENABLED=true`를 기본으로 가지므로 GitOps에는 따로 설정하지 않는다. Vault에 `agent_openrouter_key`를 추가한다. 기존 기능도 사용할 경우 `AGENT_ONLY`는 설정하지 않는다. 에이전트의 채널 제한은 없으며 별도 채널 환경변수나 Secret이 필요 없다.
+1. OpenCode를 사용할 때는 `AGENT_VARIANT=enabled`로 빌드한다. 이미지가 `AGENT_ENABLED=true`를 기본으로 가지므로 GitOps에는 따로 설정하지 않는다. Vault에 `agent_openrouter_key`를 추가한다. 기존 기능도 사용할 경우 `AGENT_ONLY`는 설정하지 않는다. 에이전트의 채널 제한은 없으며 별도 채널 환경변수나 Secret이 필요 없다.
 2. 기존 Discord 토큰 Secret 마운트를 유지한다.
 3. **PVC는 만들지 않는다.** `/data`는 OpenCode가 실행 중 DB·캐시를 쓰는 컨테이너 내부 경로이며, 컨테이너 교체 때 사라져도 된다. 기본 이미지 설정대로라면 별도 마운트가 필요 없다. 배포에서 `readOnlyRootFilesystem: true`를 강제한다면 `/data`를 UID 10001이 쓸 수 있는 `emptyDir`로 제공한다.
 4. 컨테이너 메모리 제한은 현재 `512Mi`이고 CPU 제한은 두지 않는다. 동시 분석은 한 건이지만 512Mi 안에서 항상 완료된다는 보장은 없으므로 450MiB 경고와 OOMKilled 여부를 확인하고, 자주 발생하면 제한을 올린다.
