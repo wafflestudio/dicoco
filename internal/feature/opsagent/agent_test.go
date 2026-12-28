@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/wafflestudio/dicoco/internal/githubauth"
 	"github.com/wafflestudio/dicoco/internal/llm"
 	"github.com/wafflestudio/dicoco/internal/notion"
 )
@@ -742,10 +743,26 @@ func TestNotionIsReadOnlyByDefault(t *testing.T) {
 	}
 }
 
+func TestGitHubToolRequiresDirectCall(t *testing.T) {
+	f := setup(t, Config{GitHub: &githubauth.Reader{}})
+	for _, called := range []bool{false, true} {
+		turn := &turn{h: f.Handler, r: &room{}, called: called}
+		offered := false
+		for _, tool := range turn.tools() {
+			if tool.Name == "github_read" {
+				offered = true
+			}
+		}
+		if offered != called {
+			t.Errorf("called=%t github_read=%t", called, offered)
+		}
+	}
+}
+
 func TestToolSchemasAreValidJSON(t *testing.T) {
-	f := setup(t, Config{Notion: notion.New("t"), NotionWrite: true, Code: &fakeCode{}})
+	f := setup(t, Config{Notion: notion.New("t"), NotionWrite: true, Code: &fakeCode{}, GitHub: &githubauth.Reader{}})
 	names := map[string]bool{}
-	for _, tool := range (&turn{h: f.Handler, r: &room{}}).tools() {
+	for _, tool := range (&turn{h: f.Handler, r: &room{}, called: true}).tools() {
 		var schema struct {
 			Properties map[string]any `json:"properties"`
 			Required   []string       `json:"required"`
