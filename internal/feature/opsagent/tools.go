@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -104,9 +105,14 @@ func (t *turn) say() harness.Tool {
 	return tool
 }
 
+// reactEmojis are what the agent may add on its own. Emojis that people count
+// (👍), that mark a TODO as done (Done) or that look displeased (blobqq) do not
+// belong here.
+var reactEmojis = []string{"jjang", "🎉", "thx", "blobimfine"}
+
 func (t *turn) react() harness.Tool {
-	tool := serial(define("react", "Add an emoji reaction to a message instead of writing.",
-		`"message_id":{"type":"string"},"emoji":{"type":"string","description":"One Unicode emoji"}`, `"message_id","emoji"`,
+	tool := serial(define("react", "Add an emoji reaction to a message instead of writing. jjang and 🎉: well done, good news. thx: thanks for work done or something shared. blobimfine: putting on a brave face in a hard or tragicomic moment.",
+		`"message_id":{"type":"string"},"emoji":{"type":"string","enum":["`+strings.Join(reactEmojis, `","`)+`"]}`, `"message_id","emoji"`,
 		func(ctx context.Context, a struct {
 			MessageID string `json:"message_id"`
 			Emoji     string `json:"emoji"`
@@ -114,10 +120,26 @@ func (t *turn) react() harness.Tool {
 			if !t.heard {
 				return "", errNothingSaid
 			}
-			err := t.h.discord.MessageReactionAdd(t.r.id, strings.TrimPrefix(a.MessageID, "#"), strings.TrimSpace(a.Emoji), discordgo.WithContext(ctx))
-			if err != nil {
+			if !slices.Contains(reactEmojis, a.Emoji) {
+				return "", fmt.Errorf("쓸 수 있는 이모지는 %s뿐입니다", strings.Join(reactEmojis, ", "))
+			}
+			emoji := a.Emoji
+			if emoji != "🎉" {
+				// Server emojis are added by ID.
+				all, err := t.h.discord.GuildEmojis(t.r.guildID, discordgo.WithContext(ctx))
+				if err != nil {
+					return "", fmt.Errorf("서버 이모지를 불러오지 못했습니다: %w", err)
+				}
+				i := slices.IndexFunc(all, func(e *discordgo.Emoji) bool { return e.Name == a.Emoji })
+				if i < 0 {
+					return "", fmt.Errorf("서버에 %s 이모지가 없습니다", a.Emoji)
+				}
+				emoji = all[i].APIName()
+			}
+			if err := t.h.discord.MessageReactionAdd(t.r.id, strings.TrimPrefix(a.MessageID, "#"), emoji, discordgo.WithContext(ctx)); err != nil {
 				return "", fmt.Errorf("리액션 실패: %w", err)
 			}
+			t.reacted = true
 			return "리액션을 달았습니다.", nil
 		}))
 	tool.Final = true
@@ -129,9 +151,9 @@ func (t *turn) pass() harness.Tool {
 		`"reason":{"type":"string","description":"A few words, for the log only"}`, "", nil)
 	tool.Serial, tool.Final = true, true
 	tool.Run = func(_ context.Context, raw json.RawMessage) (harness.Result, error) {
-		if t.called && !t.spoke && !t.refused {
+		if t.called && !t.spoke && !t.reacted && !t.refused {
 			t.refused = true
-			return harness.Result{}, errors.New("나를 직접 부른 메시지가 있어 답해야 합니다. 못 찾았으면 어디까지 봤는지 say로 알려 주세요")
+			return harness.Result{}, errors.New("나를 직접 부른 메시지가 있어 답해야 합니다. 못 찾았으면 어디까지 봤는지 say로 알려 주세요. 묻거나 부탁한 것이 없으면 react만 해도 됩니다")
 		}
 		return harness.Result{Text: "말하지 않았습니다.", End: true}, nil
 	}

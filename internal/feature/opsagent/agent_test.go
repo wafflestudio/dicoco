@@ -57,6 +57,9 @@ func (f *fakeDiscord) MessageReactionAdd(_, id, emoji string, _ ...discordgo.Req
 	f.reactions = append(f.reactions, id+emoji)
 	return nil
 }
+func (f *fakeDiscord) GuildEmojis(string, ...discordgo.RequestOption) ([]*discordgo.Emoji, error) {
+	return []*discordgo.Emoji{{ID: "1", Name: "Done"}, {ID: "2", Name: "thx"}}, nil
+}
 func (f *fakeDiscord) ChannelTyping(string, ...discordgo.RequestOption) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -236,6 +239,28 @@ func TestMentionMustBeAnswered(t *testing.T) {
 	}
 }
 
+func TestReactsInsteadOfSpeaking(t *testing.T) {
+	react := func(emoji string) step { return call("react", `{"message_id":"#7","emoji":"`+emoji+`"}`) }
+	// A thank-you can end with an emoji alone.
+	f := setup(t, Config{}, call("react", `{"message_id":"#7","emoji":"thx"}`, "pass", `{}`))
+	f.receive("고마워", mention)
+	if got := strings.Join(f.discord.reactions, ","); got != "7thx:2" || f.discord.texts() != "" || len(f.model.requests) != 1 {
+		t.Fatalf("%q %q requests=%d", got, f.discord.texts(), len(f.model.requests))
+	}
+	// Text written after a reaction is not an answer.
+	f = setup(t, Config{}, react("🎉"), write("달았어요"), write("끝"))
+	f.receive("우리 해냈다", mention)
+	if got := strings.Join(f.discord.reactions, ","); got != "7🎉" || f.discord.texts() != "" {
+		t.Fatalf("%q %q", got, f.discord.texts())
+	}
+	// Other emojis, and ones the server lacks, are refused.
+	f = setup(t, Config{}, react("👍"), react("Done"), react("jjang"), call("pass", `{}`))
+	f.receive("참석하면 눌러주세요")
+	if len(f.discord.reactions) != 0 || !strings.Contains(f.model.input(1), "뿐입니다") || !strings.Contains(f.model.input(2), "뿐입니다") || !strings.Contains(f.model.input(3), "서버에 jjang") {
+		t.Fatalf("%v", f.discord.reactions)
+	}
+}
+
 func TestPlainTextIsNotPostedUninvited(t *testing.T) {
 	f := setup(t, Config{}, write("음 이건 잡담이군"), write("침묵하겠습니다"))
 	f.receive("점심 뭐먹지")
@@ -303,7 +328,7 @@ func TestWaitsForAPauseUnlessCalled(t *testing.T) {
 func TestLearnsFromDislikeInSilence(t *testing.T) {
 	lesson := "인원 공유 글에는 끼어들지 않기 (👎 보고 짐작)"
 	f := setup(t, Config{}, say("12명 확인했어요. 그리고 …"),
-		say("죄송해요"), call("react", `{"message_id":"5","emoji":"🙏"}`), call("remember", `{"text":"`+lesson+`"}`, "pass", `{}`))
+		say("죄송해요"), call("react", `{"message_id":"5","emoji":"🎉"}`), call("remember", `{"text":"`+lesson+`"}`, "pass", `{}`))
 	f.receive("참여 인원 12명이에요")
 	dislike := func(id string) {
 		f.onReaction(bot, &discordgo.MessageReaction{UserID: "1", MessageID: id, ChannelID: channel, GuildID: "g", Emoji: discordgo.Emoji{Name: "👎"}})

@@ -66,6 +66,7 @@ type discordAPI interface {
 	ChannelMessages(string, int, string, string, string, ...discordgo.RequestOption) ([]*discordgo.Message, error)
 	ChannelMessageSendComplex(string, *discordgo.MessageSend, ...discordgo.RequestOption) (*discordgo.Message, error)
 	MessageReactionAdd(string, string, string, ...discordgo.RequestOption) error
+	GuildEmojis(string, ...discordgo.RequestOption) ([]*discordgo.Emoji, error)
 	ChannelTyping(string, ...discordgo.RequestOption) error
 	GuildChannels(string, ...discordgo.RequestOption) ([]*discordgo.Channel, error)
 	GuildThreadsActive(string, ...discordgo.RequestOption) (*discordgo.ThreadsList, error)
@@ -410,6 +411,7 @@ type turn struct {
 	// from a 👎 and must stay silent.
 	heard    bool
 	spoke    bool
+	reacted  bool
 	reviewed bool
 	nudged   bool
 	refused  bool
@@ -440,8 +442,8 @@ func (t *turn) drain() string {
 		t.heard = t.heard || !e.passive
 	}
 	if called {
-		t.called = true
-		s.WriteString("(나를 직접 불렀습니다. say로 답하세요.)\n")
+		t.called, t.reacted = true, false
+		s.WriteString("(나를 직접 불렀습니다. say로 답하세요. 묻거나 부탁한 것이 없으면 react만 해도 됩니다.)\n")
 	}
 	return s.String()
 }
@@ -546,7 +548,7 @@ func (t *turn) idle(ctx context.Context, text string) string {
 		t.nudged = true
 		return "[시스템] 방금 쓴 글은 아무에게도 보이지 않습니다. 채널에 할 말이면 say를, 아니면 pass를 호출하세요."
 	}
-	if t.called && strings.TrimSpace(text) != "" {
+	if t.called && !t.reacted && strings.TrimSpace(text) != "" {
 		if _, err := t.h.send(ctx, t.r, text, t.lastID); err != nil {
 			log.Printf("[opsagent] send answer: %v", err)
 		} else {
