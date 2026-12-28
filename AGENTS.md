@@ -27,7 +27,6 @@ that runs as a CronJob.
 - `internal/opencode`: OpenCode server process and HTTP client; `agent.md` is the embedded agent system prompt.
 - `internal/githubauth`: GitHub App installation tokens for the agent's `gh`.
 - `internal/ghguard`: `gh` argument allowlist shared by `cmd/gh`.
-- `internal/monitor`: process memory monitoring.
 - `docs/`: operating guides (`agent.md`, `ops-agent.md`, `ops-todo-reminder.md`).
 
 ## Commands

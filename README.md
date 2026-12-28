@@ -28,8 +28,7 @@ internal/
 ├── harness/, llm/          운영팀 에이전트의 모델·도구 반복 실행과 OpenRouter 호출
 ├── notion/, cloudkv/       운영팀 에이전트의 노션 조회와 기억 저장소
 ├── opencode/, shellguard/  OpenCode 실행과 셸 제한
-├── githubauth/, ghguard/   GitHub App 인증과 gh 명령 제한
-└── monitor/                컨테이너 메모리 기록
+└── githubauth/, ghguard/   GitHub App 인증과 gh 명령 제한
 docs/                       운영 안내
 ```
 

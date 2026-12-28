@@ -24,7 +24,6 @@ import (
 	"github.com/wafflestudio/dicoco/internal/feature/waffle"
 	"github.com/wafflestudio/dicoco/internal/githubauth"
 	"github.com/wafflestudio/dicoco/internal/llm"
-	"github.com/wafflestudio/dicoco/internal/monitor"
 	notionapi "github.com/wafflestudio/dicoco/internal/notion"
 	"github.com/wafflestudio/dicoco/internal/opencode"
 )
@@ -38,7 +37,6 @@ func Run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go monitor.Run(ctx)
 
 	discordClient, err := discord.NewClient(cfg.DiscordToken)
 	if err != nil {
