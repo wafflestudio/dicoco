@@ -759,18 +759,25 @@ func TestNotionIsReadOnlyByDefault(t *testing.T) {
 }
 
 func TestGitHubToolRequiresDirectCall(t *testing.T) {
-	f := setup(t, Config{GitHub: &githubauth.Reader{}})
-	for _, called := range []bool{false, true} {
-		turn := &turn{h: f.Handler, r: &room{}, called: called}
-		offered := false
-		for _, tool := range turn.tools() {
-			if tool.Name == "github_read" {
-				offered = true
-			}
+	// An empty resource is refused by the reader before any request is made.
+	read := call("github_read", `{"resource":"","repo":"dicoco"}`)
+	var f *fixture
+	f = setup(t, Config{GitHub: &githubauth.Reader{}}, func(r llm.Request) (llm.Message, error) {
+		if !slices.ContainsFunc(r.Tools, func(tool llm.Tool) bool { return tool.Name == "github_read" }) {
+			t.Error("github_read is not offered before a call")
 		}
-		if offered != called {
-			t.Errorf("called=%t github_read=%t", called, offered)
-		}
+		return read(r)
+	}, func(r llm.Request) (llm.Message, error) {
+		// Someone calls while the agent is already working.
+		f.onMessage(bot, f.message("dicoco 커밋 몇 개야?", mention))
+		return call("discord_channels", `{}`)(r)
+	}, read, say("네"))
+	f.receive("MT 언제죠")
+	if got := f.model.input(1); !strings.Contains(got, "직접 불러 요청했을 때만") {
+		t.Fatalf("read without being called: %q", got)
+	}
+	if got := f.model.input(3); strings.Contains(got, "직접 불러 요청했을 때만") || got == "" {
+		t.Fatalf("refused after being called: %q", got)
 	}
 }
 
