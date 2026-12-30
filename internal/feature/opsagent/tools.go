@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/wafflestudio/dicoco/internal/harness"
@@ -112,14 +113,18 @@ func (t *turn) say() harness.Tool {
 	return tool
 }
 
-// reactEmojis are what the agent may add on its own. Emojis that people count
-// (👍), that mark a TODO as done (Done) or that look displeased (blobqq) do not
-// belong here.
-var reactEmojis = []string{"jjang", "🎉", "thx", "blobimfine"}
+// serverEmojis are the server emojis the agent may add on its own. Done marks a
+// TODO as finished, so it does not belong here.
+var serverEmojis = []string{"jjang", "thx", "blobimfine", "blobcomforter", "ablobattention", "acongablob"}
+
+// blockedEmojis are used to vote, count people or mark work as done. Keycaps
+// such as 1️⃣ start with an ASCII character and are refused with other plain text.
+var blockedEmojis = []string{"👍", "👎", "✅", "🔟", "🔢"}
 
 func (t *turn) react() harness.Tool {
-	tool := serial(define("react", "Add an emoji reaction to a message instead of writing. jjang and 🎉: well done, good news. thx: thanks for work done or something shared. blobimfine: putting on a brave face in a hard or tragicomic moment.",
-		`"message_id":{"type":"string"},"emoji":{"type":"string","enum":["`+strings.Join(reactEmojis, `","`)+`"]}`, `"message_id","emoji"`,
+	tool := serial(define("react", "Add an emoji reaction to a message instead of writing.",
+		`"message_id":{"type":"string"},
+		"emoji":{"type":"string","description":"Any standard Unicode emoji except `+strings.Join(blockedEmojis, " ")+` and numbers, or the name of a server emoji: jjang (the word 짱), thx (the word 고맙습니다), blobimfine (a crying blob), blobcomforter (a blob wrapped in a blanket), ablobattention (a happy blob bouncing up and down), acongablob (a flashy rainbow blob)"}`, `"message_id","emoji"`,
 		func(ctx context.Context, a struct {
 			MessageID string `json:"message_id"`
 			Emoji     string `json:"emoji"`
@@ -127,21 +132,23 @@ func (t *turn) react() harness.Tool {
 			if !t.heard {
 				return "", errNothingSaid
 			}
-			if !slices.Contains(reactEmojis, a.Emoji) {
-				return "", fmt.Errorf("쓸 수 있는 이모지는 %s뿐입니다", strings.Join(reactEmojis, ", "))
-			}
-			emoji := a.Emoji
-			if emoji != "🎉" {
+			emoji := strings.Trim(a.Emoji, ": ")
+			switch {
+			case slices.Contains(serverEmojis, emoji):
 				// Server emojis are added by ID.
 				all, err := t.h.discord.GuildEmojis(t.r.guildID, discordgo.WithContext(ctx))
 				if err != nil {
 					return "", fmt.Errorf("서버 이모지를 불러오지 못했습니다: %w", err)
 				}
-				i := slices.IndexFunc(all, func(e *discordgo.Emoji) bool { return e.Name == a.Emoji })
+				i := slices.IndexFunc(all, func(e *discordgo.Emoji) bool { return e.Name == emoji })
 				if i < 0 {
-					return "", fmt.Errorf("서버에 %s 이모지가 없습니다", a.Emoji)
+					return "", fmt.Errorf("서버에 %s 이모지가 없습니다", emoji)
 				}
 				emoji = all[i].APIName()
+			case emoji == "" || emoji[0] < utf8.RuneSelf,
+				// A prefix also covers skin tones.
+				slices.ContainsFunc(blockedEmojis, func(blocked string) bool { return strings.HasPrefix(emoji, blocked) }):
+				return "", errors.New("쓸 수 없는 이모지입니다. 다른 이모지를 고르거나 달지 마세요")
 			}
 			if err := t.h.discord.MessageReactionAdd(t.r.id, strings.TrimPrefix(a.MessageID, "#"), emoji, discordgo.WithContext(ctx)); err != nil {
 				return "", fmt.Errorf("리액션 실패: %w", err)

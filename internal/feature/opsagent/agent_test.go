@@ -257,11 +257,26 @@ func TestReactsInsteadOfSpeaking(t *testing.T) {
 	if got := strings.Join(f.discord.reactions, ","); got != "7🎉" || f.discord.texts() != "" {
 		t.Fatalf("%q %q", got, f.discord.texts())
 	}
-	// Other emojis, and ones the server lacks, are refused.
-	f = setup(t, Config{}, react("👍"), react("Done"), react("jjang"), call("pass", `{}`))
+	// Any default emoji works, but not votes, counts, done marks, numbers,
+	// other server emojis, or ones the server lacks.
+	refused := []string{"👍", "👍🏻", "👎", "✅", "Done", "blobqq", "1️⃣", "🔟", "3", "", "jjang"}
+	steps := []step{react("😂"), react(":thx:")}
+	for _, emoji := range refused {
+		steps = append(steps, react(emoji))
+	}
+	f = setup(t, Config{}, steps...)
 	f.receive("참석하면 눌러주세요")
-	if len(f.discord.reactions) != 0 || !strings.Contains(f.model.input(1), "뿐입니다") || !strings.Contains(f.model.input(2), "뿐입니다") || !strings.Contains(f.model.input(3), "서버에 jjang") {
-		t.Fatalf("%v", f.discord.reactions)
+	if got := strings.Join(f.discord.reactions, ","); got != "7😂,7thx:2" {
+		t.Fatal(got)
+	}
+	for i, emoji := range refused {
+		want := "쓸 수 없는 이모지"
+		if emoji == "jjang" {
+			want = "서버에 jjang"
+		}
+		if got := f.model.input(i + 3); !strings.Contains(got, want) {
+			t.Errorf("%q: %s", emoji, got)
+		}
 	}
 }
 
