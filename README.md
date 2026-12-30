@@ -2,7 +2,7 @@
 
 디스코드 Bot 레포
 
-배포 이미지에는 두 에이전트가 들어 있습니다. 운영팀 채널에 상주하는 에이전트는 [운영팀 에이전트 안내](docs/ops-agent.md), 코드와 PR을 조사하는 OpenCode 에이전트는 [OpenCode 에이전트 안내](docs/agent.md)를 참고하세요. OpenCode는 지금 운영팀 에이전트가 맡긴 질문만 처리하고, 다른 채널의 멘션에는 답하지 않습니다(`AGENT_MENTIONS=false`). `docker build`의 기본 이미지에는 둘 다 꺼져 있습니다.
+배포 이미지(`ops-only`)는 [운영팀 에이전트](docs/ops-agent.md)만 켭니다. [OpenCode](docs/agent.md)와 GitHub CLI는 포함하지 않아 코드·PR 조사 위임도 꺼집니다. 기본 `docker build`에서는 두 에이전트가 모두 꺼집니다.
 
 ## Requirements
 
@@ -28,15 +28,14 @@ internal/
 ├── harness/, llm/          운영팀 에이전트의 모델·도구 반복 실행과 OpenRouter 호출
 ├── notion/, cloudkv/       운영팀 에이전트의 노션 조회와 기억 저장소
 ├── opencode/, shellguard/  OpenCode 실행과 셸 제한
-├── githubauth/, ghguard/   GitHub App 인증과 gh 명령 제한
-└── monitor/                컨테이너 메모리 기록
+└── githubauth/, ghguard/   GitHub App 인증과 gh 명령 제한
 docs/                       운영 안내
 ```
 
 | `internal/feature/` | 하는 일 | 상태 |
 |---|---|---|
 | `opsagent` | 운영팀 채널에 상주하는 에이전트 | 배포 이미지에서 사용 |
-| `agent` | 멘션으로 부르는 OpenCode 에이전트와 PR 자동 리뷰 | 꺼짐 (`AGENT_MENTIONS`, `AGENT_PR_REVIEW`로 켬) |
+| `agent` | 멘션으로 부르는 OpenCode 에이전트와 PR 자동 리뷰 | 꺼짐 (`enabled` 이미지에서 `AGENT_MENTIONS`, `AGENT_PR_REVIEW`로 켬) |
 | `ladder` | `!사다리 @역할` 추첨 | 사용 |
 | `scratch` | `!긁기` 복권 | 사용 |
 | `emoji/tada` | 🎉 리액션에 이모지 추가 | 사용 |

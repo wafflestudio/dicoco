@@ -1,12 +1,12 @@
 # OpenCode 에이전트 운영 안내
 
-배포 워크플로는 `AGENT_VARIANT=enabled`로 OpenCode와 GitHub CLI를 포함한 이미지를 만든다. 이 이미지는 `AGENT_ENABLED=true`가 기본이라 별도 설정 없이 에이전트를 시작하고, 기본 이미지(`disabled`)는 `AGENT_ENABLED=false`다. 코드 기본값은 `false`이므로 이미지 밖에서 실행할 때는 `AGENT_ENABLED=true`를 명시한다. 로컬 이미지는 `docker build --build-arg AGENT_VARIANT=enabled .`로 만든다.
+배포 워크플로는 `AGENT_VARIANT=ops-only`로 운영팀 에이전트만 켠다. 이 이미지와 기본 이미지(`disabled`)에는 OpenCode와 GitHub CLI가 없다. OpenCode를 복구하려면 `.github/workflows/deploy.yml`의 `AGENT_VARIANT`를 `enabled`로 바꿔 다시 배포한다. 로컬에서는 `docker build --build-arg AGENT_VARIANT=enabled .`로 만든다.
 
 기본 모델은 OpenRouter의 `~deepseek/deepseek-flash-latest`이다. 이 별칭은 최신 DeepSeek Flash 모델을 가리키며 실제 요청을 처리한 모델의 요금이 적용된다. OpenCode 전체 ID는 `openrouter/~deepseek/deepseek-flash-latest`이다. 에이전트 전용 OpenRouter 키를 사용하며, ops reminder의 `openrouter_key`와는 별개다.
 
 운영팀 채널(`admin_2026_channel_id`)과 그 스레드는 [운영팀 에이전트](ops-agent.md)가 켜져 있으면 그쪽에서 답한다. 이 문서는 나머지 채널의 멘션 기반 에이전트를 설명한다.
 
-**지금 배포 이미지에서는 멘션 응답이 꺼져 있다(`AGENT_MENTIONS=false`).** OpenCode는 계속 실행되지만 운영팀 에이전트가 맡긴 코드·PR 질문만 처리한다. 다시 켜려면 배포 환경변수에 `AGENT_MENTIONS=true`를 넣는다. 아래의 멘션 사용법은 켰을 때의 동작이다. 꺼져 있으면 다른 채널에서 멘션하거나 DM에서 봇을 태그해도 답하지 않는다.
+`enabled` 이미지에서도 멘션 응답은 기본으로 꺼져 있다(`AGENT_MENTIONS=false`). 운영팀의 코드·PR 조사 위임 외에 아래 멘션 기능도 쓰려면 `AGENT_MENTIONS=true`를 설정한다.
 
 ## 실행 구조와 사용법
 
@@ -136,10 +136,10 @@ Go API 연동은 OpenCode 2.1.4에서 실측 검증했고, 최신 버전의 API 
 
 기존 배포에 필요한 변경:
 
-1. 이미지 빌드는 `AGENT_VARIANT=enabled`이다. 이미지가 `AGENT_ENABLED=true`를 기본으로 가지므로 GitOps에는 따로 설정하지 않는다. Vault에 `agent_openrouter_key`를 추가한다. 기존 기능도 사용할 경우 `AGENT_ONLY`는 설정하지 않는다. 에이전트의 채널 제한은 없으며 별도 채널 환경변수나 Secret이 필요 없다.
+1. OpenCode를 사용할 때는 `AGENT_VARIANT=enabled`로 빌드한다. 이미지가 `AGENT_ENABLED=true`를 기본으로 가지므로 GitOps에는 따로 설정하지 않는다. Vault에 `agent_openrouter_key`를 추가한다. 기존 기능도 사용할 경우 `AGENT_ONLY`는 설정하지 않는다. 에이전트의 채널 제한은 없으며 별도 채널 환경변수나 Secret이 필요 없다.
 2. 기존 Discord 토큰 Secret 마운트를 유지한다.
 3. **PVC는 만들지 않는다.** `/data`는 OpenCode가 실행 중 DB·캐시를 쓰는 컨테이너 내부 경로이며, 컨테이너 교체 때 사라져도 된다. 기본 이미지 설정대로라면 별도 마운트가 필요 없다. 배포에서 `readOnlyRootFilesystem: true`를 강제한다면 `/data`를 UID 10001이 쓸 수 있는 `emptyDir`로 제공한다.
-4. 컨테이너 메모리 제한은 현재 `512Mi`이고 CPU 제한은 두지 않는다. 동시 분석은 한 건이지만 512Mi 안에서 항상 완료된다는 보장은 없으므로 450MiB 경고와 OOMKilled 여부를 확인하고, 자주 발생하면 제한을 올린다.
+4. 컨테이너 메모리 제한은 현재 `512Mi`이고 CPU 제한은 두지 않는다. 동시 분석은 한 건이지만 512Mi 안에서 항상 완료된다는 보장은 없으므로 컨테이너의 메모리 사용량과 OOMKilled 여부를 확인하고, 자주 발생하면 제한을 올린다.
 5. **replicas는 1개**로 유지한다. 인메모리 큐·세션 연결은 봇 인스턴스끼리 공유하지 않는다. 롤링 업데이트 시에도 같은 토큰의 두 인스턴스가 동시에 요청을 받지 않도록 `Recreate` 또는 이에 준하는 전략을 쓴다.
 6. OpenCode 로컬 포트를 Service나 Ingress로 노출할 필요는 없다. Discord와 모델 제공자·웹 자료를 향한 아웃바운드 연결은 필요하다.
 
@@ -241,26 +241,6 @@ OpenCode 중단 여부를 확인하지 못하면 추가 분석을 멈춰 동시 
 타임아웃·모델 오류·부분 응답은 실패로 구분하고 성공한 분석 결과처럼 보내지 않는다.
 Discord 전송 실패는 `delivery_failed`로 기록하며 자동 재게시하지 않는다. Discord 메시지 삭제/수정과 오프라인 중의 누락 메시지 재수집은 지원하지 않는다.
 오류는 디스코드에 간단히 안내하고, 요청 ID와 상세 오류·HTTP 상태는 서버 로그에 남긴다. 제공자가 구조화된 모델 오류를 반환하면 그 상태와 오류 메시지도 로그에 남긴다.
-
-## 메모리 로그
-
-Linux 컨테이너에서 **10초마다**, cgroup v2의 `memory.current` 또는 v1의 `memory.usage_in_bytes`를 읽는다.
-사용량이 낮아도 **1분마다** 현재 사용량을 남긴다(첫 로그는 시작 후 약 10초 뒤).
-
-```text
-[memory] container_memory=354.2MiB source=cgroup_v2
-```
-
-**450MiB 이상이면 매 측정마다(10초 간격)** 다음 형태의 경고 로그를 남긴다.
-
-```text
-[memory] HIGH container_memory=461.3MiB threshold=450MiB source=cgroup_v2
-```
-
-여기에는 Go·OpenCode·자식 프로세스와 cgroup이 계산하는 파일 페이지 캐시가 포함된다. Go 힙 사용량만의 값이 아니다.
-450MiB는 471,859,200바이트이고, 512Mi 제한의 약 88%다.
-이 기능은 경고만 남기며 자동 중단·재시작·메모리 회수는 하지 않는다.
-macOS 로컬 실행이나 cgroup 카운터가 없는 환경에서는 사용 불가 로그를 한 번 남기고 감시를 종료한다.
 
 ## 검증
 

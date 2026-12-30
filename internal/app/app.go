@@ -24,7 +24,6 @@ import (
 	"github.com/wafflestudio/dicoco/internal/feature/waffle"
 	"github.com/wafflestudio/dicoco/internal/githubauth"
 	"github.com/wafflestudio/dicoco/internal/llm"
-	"github.com/wafflestudio/dicoco/internal/monitor"
 	notionapi "github.com/wafflestudio/dicoco/internal/notion"
 	"github.com/wafflestudio/dicoco/internal/opencode"
 )
@@ -38,7 +37,6 @@ func Run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go monitor.Run(ctx)
 
 	discordClient, err := discord.NewClient(cfg.DiscordToken)
 	if err != nil {
@@ -191,6 +189,17 @@ func newOpsAgent(ctx context.Context, cfg *config.OpsAgent, engine *opencode.Cli
 		Notion:          notionapi.New(cfg.NotionToken),
 		NotionWrite:     cfg.NotionWrite,
 		MeetingDatabase: cfg.MeetingDatabase,
+	}
+	var githubConfig config.Config
+	if err := githubConfig.LoadGitHubApp(); err != nil {
+		log.Printf("[opsagent] GitHub disabled: %v", err)
+	} else if githubConfig.GitHubAppID != "" {
+		app, err := githubauth.New(githubConfig.GitHubAppID, githubConfig.GitHubPrivateKeyFile)
+		if err != nil {
+			log.Printf("[opsagent] GitHub disabled: %v", err)
+		} else {
+			options.GitHub = app.Reader()
+		}
 	}
 	// Nil pointers must not become non-nil interfaces.
 	if engine != nil {

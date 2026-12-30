@@ -96,4 +96,7 @@ USER bot
 WORKDIR /workspace/dicoco
 ENTRYPOINT ["/server"]
 
+FROM runtime-disabled AS runtime-ops-only
+ENV OPS_AGENT_ENABLED=true
+
 FROM runtime-${AGENT_VARIANT} AS runtime

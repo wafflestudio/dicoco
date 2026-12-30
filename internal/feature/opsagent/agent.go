@@ -16,6 +16,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/wafflestudio/dicoco/internal/discord"
+	"github.com/wafflestudio/dicoco/internal/githubauth"
 	"github.com/wafflestudio/dicoco/internal/harness"
 	"github.com/wafflestudio/dicoco/internal/llm"
 	"github.com/wafflestudio/dicoco/internal/notion"
@@ -95,7 +96,8 @@ type Config struct {
 	// MeetingDatabase is the default Notion database, or "".
 	MeetingDatabase string
 	// Store may be nil; memory then lasts only until a restart.
-	Store Store
+	Store  Store
+	GitHub *githubauth.Reader
 	// Code may be nil.
 	Code CodeEngine
 }
